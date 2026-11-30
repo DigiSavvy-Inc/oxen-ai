@@ -229,7 +229,7 @@ export const DOC_ARTICLES: DocArticle[] = [
     blocks: [
       {
         type: "p",
-        text: "A project keeps a brief, numbered references, and the jobs run from it. Projects opens from the top bar and docks with the other panels. Open a project and a header sits above the composer with its name, how many references are attached, and the last run. References, Jobs, and Brief open the matching tab.",
+        text: "A project keeps a brief, numbered references, and the jobs run from it. Projects opens from the top bar and docks with the other panels. Open a project and a header sits above the composer with its name, how many references are attached, and the last run. References, Jobs, Spend, and Brief open the matching tab.",
       },
       {
         type: "p",
@@ -246,6 +246,21 @@ export const DOC_ARTICLES: DocArticle[] = [
       {
         type: "p",
         text: "Jobs lists each run from the project, newest first, with when it ran, its status, model, and cost; a failed run shows its error on the row. Click a job to open it, one at a time. The top row has Re-run, Load into composer, and Add outputs to references, then when it ran, how long it took, and how many outputs it made. Prompt is what you wrote and Sent to the model is what went out with the looks; both start closed, open on click, and have Copy. A multi-shot run lists each shot and its length. References are grouped Images, Videos, and Audio with their number, role, and file name: click one to see it full size or play it, and Attach (or Attach all) adds it to the project’s references for the next run. A file that is gone from Studio says Gone, and a kind the current model takes none of is skipped with a note. Each finished output can be opened in the canvas, downloaded, or attached the same way.",
+      },
+    ],
+  },
+  {
+    id: "project-spend",
+    title: "Project spend",
+    category: "Generate",
+    blocks: [
+      {
+        type: "p",
+        text: "Spend, next to Jobs in an open project, adds up what the project’s runs cost: a total, then Images, Video, and Audio with their amount and how many jobs. A batch of 4 counts once, at the estimate for the whole batch. Range picks All time, Last 30 days, or Last 7 days. Below, When lists the spend newest first By day, By week (weeks start Monday), or By month, with a small bar per row. Days follow your device’s time zone.",
+      },
+      {
+        type: "p",
+        text: "The figures are Studio’s estimates at the time of each run, the cost the generate button showed, not Oxen’s bill. Failed and cancelled runs are one separate line and stay out of the totals; a batch where some outputs finished counts in full. Runs from before Studio recorded costs show as jobs with no cost recorded, along with the date costs start.",
       },
     ],
   },

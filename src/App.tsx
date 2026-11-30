@@ -18,6 +18,7 @@ import { ProjectRail } from "./components/ProjectRail";
 import { ProjectCast } from "./components/ProjectCast";
 import { ProjectBrief } from "./components/ProjectBrief";
 import { ProjectJobs } from "./components/ProjectJobs";
+import { ProjectSpend } from "./components/ProjectSpend";
 import { ProjectHeader, type ProjectPanelView } from "./components/ProjectHeader";
 import { SlotsPanel } from "./components/SlotsPanel";
 import {
@@ -3945,6 +3946,9 @@ export default function App() {
             onRefresh={() => void loadProjectJobs(activeProject.id)}
             onNewJob={startNewJob}
           />
+        ) : null}
+        {activeProject && projectView === "spend" ? (
+          <ProjectSpend key={activeProject.id} projectId={activeProject.id} />
         ) : null}
         {activeProject && projectView === "brief" ? (
           <ProjectBrief

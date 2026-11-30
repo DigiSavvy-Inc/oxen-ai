@@ -18,7 +18,7 @@ type Props = {
   busy?: boolean;
   onClose: () => void;
   error?: string | null;
-  /** The References, Jobs, or Brief panel for the open project. */
+  /** The References, Jobs, Spend, or Brief panel for the open project. */
   children?: ReactNode;
 };
 
@@ -32,6 +32,7 @@ const TAB_LABELS: Record<ProjectPanelView, string> = {
   list: "Projects",
   cast: "References",
   jobs: "Jobs",
+  spend: "Spend",
   brief: "Brief",
 };
 
@@ -82,7 +83,7 @@ export function ProjectRail(props: Props) {
       </div>
       {hasProject ? (
         <div className="project-tabs" role="tablist" aria-label="Project panels">
-          {(["list", "cast", "jobs", "brief"] as const).map((tab) => (
+          {(["list", "cast", "jobs", "spend", "brief"] as const).map((tab) => (
             <button
               key={tab}
               type="button"

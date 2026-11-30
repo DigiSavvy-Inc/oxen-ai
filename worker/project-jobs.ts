@@ -18,6 +18,7 @@ import {
   type ProjectJobJson,
 } from "./job-record";
 import { looksFromParams } from "./looks";
+import { summarizeProjectSpend, type ProjectSpendJson, type SpendRow } from "./project-spend";
 import { displayStoredMediaUrl } from "./media";
 import { normalizeMediaRole } from "./schema";
 import type { Env } from "./types";
@@ -224,4 +225,26 @@ export async function projectJobStats(
     stats.set(row.project_id, { jobs: Number(row.jobs) || 0, lastRunAt: Number(row.last_run) || 0 });
   }
   return stats;
+}
+
+/**
+ * Spend for one project (#90): every generation in it, not the capped jobs list. Only the
+ * estimate is pulled out of params_json; malformed JSON reads as no cost instead of failing.
+ */
+export async function loadProjectSpend(
+  db: D1Database,
+  userId: string,
+  projectId: string,
+  opts: { timeZone?: unknown; range?: unknown; now: number },
+): Promise<ProjectSpendJson> {
+  const { results } = await db
+    .prepare(
+      `SELECT id, batch_id, media_type, mode, status, created_at,
+              CASE WHEN json_valid(params_json) THEN json_extract(params_json, '$.studio_cost') END AS cost
+       FROM generations
+       WHERE user_id = ? AND project_id = ?`,
+    )
+    .bind(userId, projectId)
+    .all<SpendRow>();
+  return summarizeProjectSpend(results ?? [], opts);
 }

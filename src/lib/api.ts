@@ -3,6 +3,7 @@ import { firstSupportedMode, modelSupportsMode } from "../../worker/model-modes"
 import { estimateGenerationCost, type OxenPricing } from "../../worker/pricing";
 import type { ComposerDefaults, ComposerDraft, ComposerSettings } from "../../worker/project-draft";
 import type { JobOutputJson, JobRefJson, JobStatus, ProjectJobJson } from "../../worker/job-record";
+import type { ProjectSpendJson, SpendRange } from "../../worker/project-spend";
 import type { ReferenceCaps, ReferenceModel } from "../../worker/reference-models";
 import type { MediaRole } from "../../worker/schema";
 import { withLiveMediaRefs } from "./media-links";
@@ -960,6 +961,10 @@ export const api = {
     fetch(`/api/projects/${encodeURIComponent(projectId)}/jobs`).then((r) =>
       parseJson<{ jobs: ProjectJob[] }>(r),
     ),
+  projectSpend: (projectId: string, range: SpendRange, timeZone: string) =>
+    fetch(
+      `/api/projects/${encodeURIComponent(projectId)}/spend?${new URLSearchParams({ range, tz: timeZone })}`,
+    ).then((r) => parseJson<{ spend: ProjectSpendJson }>(r)),
   saveProjectDraft: (
     projectId: string,
     body: { draft?: ComposerDraft; defaults?: ComposerDefaults },

@@ -3,7 +3,7 @@ import { castSummaryLabel, type CastSelection } from "../lib/cast";
 import { ORIGIN_LABELS, type ComposerOrigin } from "../lib/project-model";
 import { timeAgo } from "../lib/time-ago";
 
-export type ProjectPanelView = "list" | "cast" | "jobs" | "brief";
+export type ProjectPanelView = "list" | "cast" | "jobs" | "spend" | "brief";
 
 type Props = {
   project: StudioProject;
@@ -109,6 +109,14 @@ export function ProjectHeader(props: Props) {
           onClick={() => props.onOpen("jobs")}
         >
           Jobs
+        </button>
+        <button
+          type="button"
+          className={`ghost-btn${props.view === "spend" ? " active" : ""}`}
+          aria-pressed={props.view === "spend"}
+          onClick={() => props.onOpen("spend")}
+        >
+          Spend
         </button>
         <button
           type="button"
