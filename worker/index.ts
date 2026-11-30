@@ -211,7 +211,7 @@ import {
 } from "./projects";
 import { acceptComposerDefaults, acceptComposerDraft } from "./project-draft";
 import { parseJobParams } from "./job-record";
-import { acceptBasePrompt, acceptJobCost, acceptJobRefs, listProjectJobs } from "./project-jobs";
+import { acceptBasePrompt, acceptJobCost, acceptJobRefs, listProjectJobs, loadProjectSpend } from "./project-jobs";
 import { acceptAppliedLooks, acceptLookGroup, acceptLookIds, looksFromParams } from "./looks";
 import {
   createProjectPrompt,
@@ -2124,6 +2124,20 @@ app.get("/api/projects/:id/jobs", async (c) => {
   }
   const jobs = await listProjectJobs(c.env, user.id, c.req.param("id"));
   return c.json({ jobs });
+});
+
+app.get("/api/projects/:id/spend", async (c) => {
+  const user = await requireUser(c);
+  await assertProjectInRequestProfile(c, user.id, c.req.param("id"));
+  if (!(await ownsProject(c.env.DB, user.id, c.req.param("id")))) {
+    throw new HTTPException(404, { message: "Project not found" });
+  }
+  const spend = await loadProjectSpend(c.env.DB, user.id, c.req.param("id"), {
+    timeZone: c.req.query("tz"),
+    range: c.req.query("range"),
+    now: Math.floor(Date.now() / 1000),
+  });
+  return c.json({ spend });
 });
 
 app.put("/api/projects/:id/draft", async (c) => {
