@@ -5091,6 +5091,26 @@ button.history-expand-preview {
   opacity: 0.88;
 }
 
+/* #92: which provider runs or ran a job, in words. Small, quiet text; never colour alone. */
+.primary-btn-provider {
+  font-weight: 500;
+  opacity: 0.88;
+}
+
+.history-provider,
+.library-peek-provider,
+.model-delivery-provider,
+.provider-balance {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.provider-key-section {
+  margin-top: 1.5rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--border);
+}
+
 .primary-btn-shortcut {
   display: inline-flex;
   align-items: center;

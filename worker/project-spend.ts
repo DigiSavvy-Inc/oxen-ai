@@ -1,9 +1,14 @@
 import { acceptJobCost } from "./job-record";
+import { rowProviderId, type ProviderId } from "./providers/types";
 
 /**
  * Project spend (#90): what a project's runs cost, from the composer's estimate stored as
  * `studio_cost` on each generation row. Every row of a batch carries the estimate for the whole
  * batch, so a batch counts once. These are Studio's estimates at run time, not Oxen's bill.
+ *
+ * A provider that reports its real charge (VideoRouter, #92) stores it per row in
+ * `actual_cost_usd`. When every row of a batch has one, the batch counts their sum instead of
+ * the estimate.
  *
  * No bindings here, so the client can share the types and the roll-ups.
  */
@@ -25,6 +30,10 @@ export type SpendRow = {
   status: string;
   created_at: number;
   cost: unknown;
+  /** The provider's real charge for this row (`actual_cost_usd`). Missing before migration 0035. */
+  actual_cost?: unknown;
+  /** Missing before migration 0035, which means Oxen. */
+  provider?: string | null;
 };
 
 export type SpendTotal = { usd: number; jobs: number };
@@ -55,6 +64,10 @@ export type ProjectSpendJson = {
   firstCostedAt: number | null;
   /** Failed and cancelled jobs in range. Not part of the totals. */
   failed: SpendTotal;
+  /** Jobs in the totals that use the provider's real charge instead of the estimate. */
+  actualJobs: number;
+  /** The totals split by the provider that ran each job. Only providers with jobs in range. */
+  providers: Partial<Record<ProviderId, SpendTotal>>;
 };
 
 const TIME_ZONE_MAX = 64;
@@ -131,6 +144,9 @@ type SpendBatch = {
   createdAt: number;
   kind: SpendKind;
   cost: number | null;
+  /** True when `cost` is the provider's real charge, not the estimate. */
+  actual: boolean;
+  provider: ProviderId;
   failed: boolean;
 };
 
@@ -153,10 +169,16 @@ export function spendBatches(rows: readonly SpendRow[]): SpendBatch[] {
       cost = acceptJobCost(row.cost);
       if (cost != null) break;
     }
+    // Each row's real charge is for that row alone; the batch is their sum once all are known.
+    const charges = ordered.map((row) => acceptJobCost(row.actual_cost));
+    const actual = charges.every((charge) => charge != null);
+    if (actual) cost = roundUsd(charges.reduce<number>((sum, charge) => sum + (charge ?? 0), 0));
     return {
       createdAt: first.created_at,
       kind: spendKind(first.media_type, first.mode),
       cost,
+      actual,
+      provider: rowProviderId(first),
       failed: ordered.every((row) => DEAD.has(row.status)),
     };
   });
@@ -189,6 +211,8 @@ export function summarizeProjectSpend(
   const failed: SpendTotal = { usd: 0, jobs: 0 };
   const days = new Map<string, SpendDay>();
   let unknownJobs = 0;
+  let actualJobs = 0;
+  const providers: Partial<Record<ProviderId, SpendTotal>> = {};
   let firstCostedAt: number | null = null;
 
   for (const batch of spendBatches(rows)) {
@@ -211,6 +235,11 @@ export function summarizeProjectSpend(
     kind.jobs += 1;
     total.usd = roundUsd(total.usd + batch.cost);
     total.jobs += 1;
+    if (batch.actual) actualJobs += 1;
+    const byProvider = providers[batch.provider] ?? { usd: 0, jobs: 0 };
+    byProvider.usd = roundUsd(byProvider.usd + batch.cost);
+    byProvider.jobs += 1;
+    providers[batch.provider] = byProvider;
     const day = days.get(date) ?? emptyDay(date);
     day[batch.kind] = roundUsd(day[batch.kind] + batch.cost);
     day.total = roundUsd(day.total + batch.cost);
@@ -227,6 +256,8 @@ export function summarizeProjectSpend(
     unknownJobs,
     firstCostedAt,
     failed,
+    actualJobs,
+    providers,
   };
 }
 

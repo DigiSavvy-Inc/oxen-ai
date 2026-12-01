@@ -29,6 +29,8 @@ import {
   promptInstall,
 } from "../lib/pwa";
 import { StatusWait } from "./StatusWait";
+import { ProviderKeySection } from "./ProviderKeySection";
+import type { ProviderSummary } from "../lib/providers";
 import {
   DEFAULT_HISTORY_PAGE_SIZE,
   HISTORY_PAGE_SIZES,
@@ -77,7 +79,12 @@ export function SettingsModal({
   onLibraryCleanup,
   branding,
   onBrandingChange,
+  providers,
+  onProvidersChange,
 }: {
+  /** Providers other than Oxen get their own key section (#92). */
+  providers?: ProviderSummary[];
+  onProvidersChange?: () => Promise<void> | void;
   onClose: () => void;
   favorites: OxenModel[];
   settings: StudioSettings | null;
@@ -599,6 +606,17 @@ export function SettingsModal({
               </button>
             </div>
             {keyWait ? <StatusWait label={keyWait} /> : null}
+            {(providers ?? [])
+              .filter((provider) => provider.id === "videorouter")
+              .map((provider) => (
+                <ProviderKeySection
+                  key={provider.id}
+                  provider={provider}
+                  placeholder="llmr_sk_…"
+                  host="videorouter.sh"
+                  onChange={() => onProvidersChange?.()}
+                />
+              ))}
           </>
         );
       case "models":
@@ -1190,7 +1208,7 @@ export function SettingsModal({
               className={`settings-nav-btn${pane === "api-key" ? " active" : ""}`}
               onClick={() => selectPane("api-key")}
             >
-              API key
+              Providers
             </button>
             <button
               type="button"

@@ -3,7 +3,9 @@ import { acceptMediaKind } from "./schema";
 import {
   acceptBasePrompt,
   acceptJobCost,
+  batchActualCost,
   groupJobRows,
+  hostFromParams,
   JOB_NAME_MAX,
   JOB_REFS_MAX,
   jobSettingsFromParams,
@@ -21,6 +23,8 @@ import { looksFromParams } from "./looks";
 import { summarizeProjectSpend, type ProjectSpendJson, type SpendRow } from "./project-spend";
 import { promptsFromParams } from "./project-prompts";
 import { displayStoredMediaUrl } from "./media";
+import { isMissingProviderSchema } from "./providers/keys";
+import { rowProviderId } from "./providers/types";
 import { normalizeMediaRole } from "./schema";
 import type { Env } from "./types";
 
@@ -172,6 +176,10 @@ export async function presentJob(
     settings: jobSettingsFromParams(first.params_json),
     multiPrompt: multiPromptFromParams(first.params_json),
     cost: record.cost,
+    costMax: acceptJobCost(parseJobParams(first.params_json)?.studio_cost_max),
+    actualCost: batchActualCost(rows),
+    provider: rowProviderId(first),
+    providerHost: rows.map((row) => hostFromParams(row.params_json)).find(Boolean) ?? null,
     status: jobStatus(rows.map((row) => row.status)),
     outputs,
   };
@@ -184,17 +192,24 @@ export async function listProjectJobs(
   projectId: string,
   limit = PROJECT_JOBS_MAX,
 ): Promise<ProjectJobJson[]> {
-  const { results } = await env.DB.prepare(
-    `SELECT id, mode, model, prompt, status, media_type, result_url, result_key, thumb_key,
-            params_json, error_message, batch_id, project_id, created_at, updated_at
-     FROM generations
-     WHERE user_id = ? AND project_id = ?
-     ORDER BY created_at DESC, id ASC
-     LIMIT ?`,
-  )
-    .bind(userId, projectId, Math.max(1, limit) * 4)
-    .all<JobRow>();
-  const rows = results ?? [];
+  const select = (extra: string) =>
+    env.DB.prepare(
+      `SELECT id, mode, model, prompt, status, media_type, result_url, result_key, thumb_key,
+              params_json, error_message, batch_id, project_id, created_at, updated_at${extra}
+       FROM generations
+       WHERE user_id = ? AND project_id = ?
+       ORDER BY created_at DESC, id ASC
+       LIMIT ?`,
+    )
+      .bind(userId, projectId, Math.max(1, limit) * 4)
+      .all<JobRow>();
+  let rows: JobRow[];
+  try {
+    rows = (await select(", provider, actual_cost_usd")).results ?? [];
+  } catch (err) {
+    if (!isMissingProviderSchema(err)) throw err;
+    rows = (await select("")).results ?? [];
+  }
   const tags = await tagsFor(
     env,
     userId,
@@ -239,14 +254,23 @@ export async function loadProjectSpend(
   projectId: string,
   opts: { timeZone?: unknown; range?: unknown; now: number },
 ): Promise<ProjectSpendJson> {
-  const { results } = await db
-    .prepare(
-      `SELECT id, batch_id, media_type, mode, status, created_at,
-              CASE WHEN json_valid(params_json) THEN json_extract(params_json, '$.studio_cost') END AS cost
-       FROM generations
-       WHERE user_id = ? AND project_id = ?`,
-    )
-    .bind(userId, projectId)
-    .all<SpendRow>();
-  return summarizeProjectSpend(results ?? [], opts);
+  const select = (extra: string) =>
+    db
+      .prepare(
+        `SELECT id, batch_id, media_type, mode, status, created_at${extra},
+                CASE WHEN json_valid(params_json) THEN json_extract(params_json, '$.studio_cost') END AS cost
+         FROM generations
+         WHERE user_id = ? AND project_id = ?`,
+      )
+      .bind(userId, projectId)
+      .all<SpendRow>();
+  let rows: SpendRow[];
+  try {
+    rows = (await select(", provider, actual_cost_usd AS actual_cost")).results ?? [];
+  } catch (err) {
+    // Before migration 0035 there is no real charge to read; every row is Oxen's estimate.
+    if (!isMissingProviderSchema(err)) throw err;
+    rows = (await select("")).results ?? [];
+  }
+  return summarizeProjectSpend(rows, opts);
 }

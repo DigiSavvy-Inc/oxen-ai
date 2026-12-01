@@ -9,7 +9,7 @@ import {
   getGeneration,
   listModels,
 } from "../oxen";
-import type { Provider, ProviderPoll } from "./types";
+import { PROVIDER_LABELS, type Provider, type ProviderPoll } from "./types";
 
 /** Oxen's queue response as a provider poll. Status words pass through unchanged. */
 export function oxenPollFromRemote(remote: Record<string, unknown>): ProviderPoll {
@@ -35,7 +35,7 @@ export function oxenPollFromRemote(remote: Record<string, unknown>): ProviderPol
  */
 export const oxenProvider: Provider = {
   id: "oxen",
-  label: "Oxen",
+  label: PROVIDER_LABELS.oxen,
   kinds: ["image", "video", "audio", "chat"],
   canCancel: true,
   maxCount: 4,

@@ -204,7 +204,7 @@ import {
   updateStyle,
 } from "./projects";
 import { acceptComposerDefaults, acceptComposerDraft } from "./project-draft";
-import { mergeStudioHost, parseJobParams } from "./job-record";
+import { hostFromParams, mergeStudioHost, parseJobParams } from "./job-record";
 import { acceptBasePrompt, acceptJobCost, acceptJobRefs, listProjectJobs, loadProjectSpend } from "./project-jobs";
 import { acceptAppliedLooks, acceptLookGroup, acceptLookIds, looksFromParams } from "./looks";
 import {
@@ -261,8 +261,33 @@ import { GENERATION_MODES } from "./model-modes";
 import { flux3VideoModel } from "./flux-video";
 import { seedAudioModel } from "./seed-audio";
 import type { Env, GenerationMode, SessionUser, UserRow } from "./types";
-import { getProvider, rowProviderId, type Provider, type ProviderId } from "./providers";
-import { providerKeyResolver, readProviderKey } from "./providers/keys";
+import {
+  acceptProviderId,
+  acceptProviderSettings,
+  getProvider,
+  ProviderApiError,
+  rowProviderId,
+  type Provider,
+  type ProviderId,
+  type ProviderQuote,
+} from "./providers";
+import {
+  clearProviderKey,
+  isMissingProviderSchema,
+  listUserProviders,
+  providerKeyResolver,
+  readProviderKey,
+  readProviderSettings,
+  saveProviderKey,
+  saveProviderSettings,
+} from "./providers/keys";
+import {
+  providerJobFromBody,
+  providerJobRecord,
+  providerJobRefCount,
+  type ProviderRequestBody,
+} from "./providers/job";
+import { multiplyQuote, VIDEOROUTER_KEY_PREFIX } from "./providers/videorouter";
 import { libraryCountSql, libraryListSql, parseLibraryPage, userTagsSql } from "./library-page";
 import { getStudioSettings, saveStudioSettings } from "./user-settings";
 import { reserveUploadBytes } from "./upload-quota";
@@ -314,6 +339,9 @@ app.onError((err, c) => {
   }
   if (err instanceof OxenApiError) {
     return c.json({ error: err.message || "Oxen request failed" }, 502);
+  }
+  if (err instanceof ProviderApiError) {
+    return c.json({ error: err.message || "Provider request failed" }, 502);
   }
   // Internal errors (D1, R2, GitHub) can carry schema or infrastructure detail. Log it
   // with a short reference and give the browser only the reference.
@@ -823,6 +851,8 @@ function toGenerationJson(
     id: row.id,
     oxenGenerationId: row.oxen_generation_id,
     provider: rowProviderId(row),
+    /** The host a routing provider ran the job on, when it reported one. */
+    providerHost: hostFromParams(row.params_json),
     actualCostUsd:
       extras?.actualCostUsd !== undefined ? extras.actualCostUsd : (row.actual_cost_usd ?? null),
     mode: row.mode,
@@ -2567,10 +2597,260 @@ app.get("/api/media/*", async (c) => {
   return new Response(object.body, { headers });
 });
 
+type StudioContext = Context<{ Bindings: Env; Variables: Variables }>;
+
+function requireProvider(raw: string): Provider {
+  const id = acceptProviderId(raw);
+  if (!id) throw new HTTPException(404, { message: "Unknown provider" });
+  return getProvider(id);
+}
+
+/** A reference link a quote can price. Non-https links (data URIs, local dev) stand in as a placeholder. */
+function quoteReference(c: StudioContext, url: string): string {
+  return url.startsWith("https://") ? url : `${publicOrigin(c).replace(/^http:/, "https:")}/api/media/quote-reference`;
+}
+
+app.get("/api/providers", async (c) => {
+  const user = await requireSessionUser(c);
+  return c.json({ providers: await listUserProviders(c.env.DB, user, c.env.ENCRYPTION_KEY) });
+});
+
+app.put("/api/providers/:id/key", async (c) => {
+  const user = await requireSessionUser(c);
+  const provider = requireProvider(c.req.param("id"));
+  const body = await c.req.json<{ apiKey?: unknown }>().catch(() => ({ apiKey: null }));
+  const apiKey = typeof body.apiKey === "string" ? body.apiKey.trim() : "";
+  if (!apiKey) throw new HTTPException(400, { message: "apiKey is required" });
+  if (provider.id === "videorouter" && !apiKey.startsWith(VIDEOROUTER_KEY_PREFIX)) {
+    throw new HTTPException(400, { message: `A VideoRouter key starts with ${VIDEOROUTER_KEY_PREFIX}` });
+  }
+  if (!c.env.ENCRYPTION_KEY) {
+    throw new HTTPException(500, { message: "ENCRYPTION_KEY is not configured" });
+  }
+  try {
+    await saveProviderKey(c.env.DB, user.id, provider.id, apiKey, c.env.ENCRYPTION_KEY);
+  } catch (err) {
+    if (err instanceof OxenKeySealError) throw new HTTPException(400, { message: err.message });
+    if (isMissingProviderSchema(err)) {
+      throw new HTTPException(503, { message: `${provider.label} keys need the latest database update. Try again shortly.` });
+    }
+    throw err;
+  }
+  return c.json({ ok: true, hasKey: true });
+});
+
+app.delete("/api/providers/:id/key", async (c) => {
+  const user = await requireSessionUser(c);
+  const provider = requireProvider(c.req.param("id"));
+  await clearProviderKey(c.env.DB, user.id, provider.id);
+  return c.json({ ok: true, hasKey: false });
+});
+
+app.put("/api/providers/:id/settings", async (c) => {
+  const user = await requireSessionUser(c);
+  const provider = requireProvider(c.req.param("id"));
+  const body = await c.req.json<unknown>().catch(() => null);
+  const settings = acceptProviderSettings(body);
+  if (!(await saveProviderSettings(c.env.DB, user.id, provider.id, settings))) {
+    throw new HTTPException(400, { message: `Save a ${provider.label} key first` });
+  }
+  return c.json({ ok: true, settings });
+});
+
+app.get("/api/providers/:id/balance", async (c) => {
+  const user = await requireSessionUser(c);
+  const provider = requireProvider(c.req.param("id"));
+  const apiKey =
+    provider.id === "oxen" ? await requireOxenKey(user, c.env) : await requireProviderKey(c.env, user, provider.id);
+  const remaining = provider.balance ? await provider.balance(apiKey) : null;
+  const billingUrl =
+    provider.id === "oxen" ? c.env.OXEN_BILLING_URL || OXEN_BILLING_URL : (provider.billingUrl ?? null);
+  return c.json({ provider: provider.id, remaining, currency: "USD", billingUrl });
+});
+
+app.get("/api/providers/:id/models", async (c) => {
+  const user = await requireSessionUser(c);
+  const provider = requireProvider(c.req.param("id"));
+  const apiKey =
+    provider.id === "oxen" ? await requireOxenKey(user, c.env) : await requireProviderKey(c.env, user, provider.id);
+  return c.json({ provider: provider.id, models: await provider.listModels(apiKey) });
+});
+
+// Free on VideoRouter. The browser asks while the composer changes (debounced); the price shown is
+// for the whole press, so it is multiplied by the count.
+app.post("/api/providers/:id/quote", async (c) => {
+  const user = await requireSessionUser(c);
+  const provider = requireProvider(c.req.param("id"));
+  if (provider.id === "oxen") return c.json({ quote: null });
+  const body = await c.req.json<ProviderRequestBody>().catch(() => null);
+  if (!body) throw new HTTPException(400, { message: "Send the composer settings to price" });
+  const parsed = providerJobFromBody(body, provider);
+  if (!parsed.ok) throw new HTTPException(400, { message: parsed.message });
+  const apiKey = await requireProviderKey(c.env, user, provider.id);
+  const settings = await readProviderSettings(c.env.DB, user.id, provider.id);
+  const job = parsed.job;
+  const priced = {
+    ...job,
+    count: 1,
+    startImageUrl: job.startImageUrl ? quoteReference(c, job.startImageUrl) : undefined,
+    endImageUrl: job.endImageUrl ? quoteReference(c, job.endImageUrl) : undefined,
+    images: job.images.map((url) => quoteReference(c, url)),
+    videos: job.videos.map((url) => quoteReference(c, url)),
+    audios: job.audios.map((url) => quoteReference(c, url)),
+  };
+  const quote = await provider.quote(apiKey, priced, settings);
+  return c.json({ quote: quote ? { ...multiplyQuote(quote, job.count), count: job.count } : null });
+});
+
+/**
+ * /api/generate for every provider but Oxen. References go out as signed Studio https links, the
+ * free quote is recorded with the rows, and a count above 1 is that many separate jobs in one batch.
+ */
+async function generateWithProvider(
+  c: StudioContext,
+  user: UserRow,
+  providerId: ProviderId,
+  body: ProviderRequestBody & {
+    looks?: unknown;
+    prompts?: unknown;
+    project_id?: unknown;
+    refs?: unknown;
+    estimated_cost?: unknown;
+    base_prompt?: unknown;
+  },
+) {
+  // API tokens run Oxen only; a token cannot spend another provider's balance.
+  if (c.get("apiToken")) throw new HTTPException(403, { message: TOKEN_SCOPE_DENIED });
+  const provider = getProvider(providerId);
+  const parsed = providerJobFromBody(body, provider);
+  if (!parsed.ok) throw new HTTPException(400, { message: parsed.message });
+  const { job, mode } = parsed;
+  const apiKey = await requireProviderKey(c.env, user, providerId);
+  const settings = await readProviderSettings(c.env.DB, user.id, providerId);
+
+  if (providerJobRefCount(job) > 0) {
+    if (!c.env.PUBLIC_BASE_URL) {
+      throw new HTTPException(400, {
+        message: `${provider.label} downloads references from a public Studio link, and this Studio has no PUBLIC_BASE_URL (local dev). Remove the references, or run this on the deployed Studio.`,
+      });
+    }
+    const signing = {
+      publicBaseUrl: c.env.PUBLIC_BASE_URL,
+      secret: mediaSigningSecret(c.env),
+      userId: user.id,
+      // Only to copy an Oxen-hosted file into R2 first; the Oxen key never goes to the provider.
+      apiKey: (await getOxenKey(user, c.env.ENCRYPTION_KEY)) ?? undefined,
+      db: c.env.DB,
+    };
+    const asHttps = (urls: string[]) =>
+      resolveRefsForOxen(c.env.MEDIA, urls, c.env.IMAGES, urls.map(() => true), signing);
+    try {
+      const frames = await asHttps([job.startImageUrl, job.endImageUrl].filter((url): url is string => Boolean(url)));
+      if (job.startImageUrl) job.startImageUrl = frames[0];
+      if (job.endImageUrl) job.endImageUrl = frames[job.startImageUrl ? 1 : 0];
+      job.images = await asHttps(job.images);
+      job.videos = await asHttps(job.videos);
+      job.audios = await asHttps(job.audios);
+    } catch (err) {
+      if (err instanceof StudioMediaRefRejected) {
+        console.warn(`media reference refused: ${err.reason}`);
+        throw new HTTPException(400, { message: err.message });
+      }
+      if (err instanceof OxenMediaInlineError) throw new HTTPException(400, { message: err.message });
+      throw err;
+    }
+    const sent = [job.startImageUrl, job.endImageUrl, ...job.images, ...job.videos, ...job.audios].filter(Boolean);
+    if (sent.some((url) => !url?.startsWith("https://"))) {
+      throw new HTTPException(400, { message: `${provider.label} needs every reference as a Studio link. Attach the files again.` });
+    }
+  }
+
+  const projectId = typeof body.project_id === "string" && body.project_id.trim() ? body.project_id.trim() : null;
+  if (projectId && !(await ownsProject(c.env.DB, user.id, projectId))) {
+    throw new HTTPException(404, { message: "Project not found" });
+  }
+  if (projectId) await assertProjectInRequestProfile(c, user.id, projectId);
+
+  // The quote is free; it is recorded with the rows so the job shows what it could cost.
+  let quote: ProviderQuote | null = null;
+  try {
+    quote = await provider.quote(apiKey, { ...job, count: 1 }, settings);
+  } catch (err) {
+    console.error("provider quote error", err instanceof Error ? err.name : "unknown");
+  }
+
+  const enqueued = await provider.enqueue(apiKey, job, settings);
+  const now = Math.floor(Date.now() / 1000);
+  const batchId = crypto.randomUUID();
+  const profileId = await requestProfile(c, user);
+  const studioRecord: Record<string, unknown> = {};
+  const appliedLooks = acceptAppliedLooks(body.looks);
+  if (appliedLooks.length > 0) studioRecord.studio_looks = appliedLooks;
+  const appliedPrompts = acceptAppliedPrompts(body.prompts);
+  if (appliedPrompts.length > 0) studioRecord.studio_prompts = appliedPrompts;
+  const basePrompt = acceptBasePrompt(body.base_prompt);
+  if (basePrompt && basePrompt !== job.prompt) studioRecord.studio_prompt = basePrompt;
+  if (projectId) {
+    const refs = acceptJobRefs(user.id, body.refs);
+    if (refs.length > 0) studioRecord.studio_refs = refs;
+  }
+  // The estimate for the jobs actually created, as the composer would have shown it.
+  const total = quote ? multiplyQuote(quote, enqueued.length) : null;
+  const cost = total?.estimateUsd ?? acceptJobCost(body.estimated_cost);
+  if (cost != null) studioRecord.studio_cost = cost;
+  if (total) studioRecord.studio_cost_max = total.maxUsd;
+  const paramsJson = generationParamsForStorage({ ...providerJobRecord(job), ...studioRecord }, false);
+  const media = MODE_META[mode as Exclude<GenerationMode, "chat">].mediaType;
+
+  const saved = [];
+  for (const gen of enqueued) {
+    const id = crypto.randomUUID();
+    // `oxen_generation_id` is the remote job id for every provider (migrations/0035_providers.sql).
+    await c.env.DB.prepare(
+      `INSERT INTO generations
+        (id, user_id, oxen_generation_id, provider, mode, model, prompt, status, media_type, params_json, batch_id, project_id, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+      .bind(id, user.id, gen.jobId, provider.id, mode, job.model, job.prompt, gen.status, media, paramsJson, batchId, projectId, now, now)
+      .run();
+    await stampGenerationProfile(c.env.DB, user.id, id, profileId);
+    saved.push({
+      id,
+      oxenGenerationId: gen.jobId,
+      provider: provider.id,
+      providerHost: null as string | null,
+      actualCostUsd: null as number | null,
+      mode,
+      model: job.model,
+      prompt: job.prompt,
+      status: gen.status,
+      mediaType: media,
+      resultUrl: null as string | null,
+      resultKey: null as string | null,
+      thumbUrl: null as string | null,
+      captureLastFrame: false,
+      lastFrameUrl: null as string | null,
+      errorMessage: null as string | null,
+      batchId,
+      projectId,
+      createdAt: now,
+      updatedAt: now,
+      enqueuedAt: now,
+      startedAt: null as number | null,
+      etaSeconds: null as number | null,
+      progress: null as number | null,
+      typicalSeconds: null as number | null,
+      tags: [] as string[],
+    });
+  }
+  return c.json({ generations: saved, quote: total });
+}
+
 app.post("/api/generate", async (c) => {
   const user = await requireUser(c);
-  const apiKey = await requireOxenKey(user, c.env);
   const body = await c.req.json<{
+    /** Which provider runs the job. Missing means Oxen. */
+    provider?: unknown;
     mode: GenerationMode;
     model: string;
     prompt?: string;
@@ -2629,6 +2909,15 @@ app.post("/api/generate", async (c) => {
     /** The composer prompt before the looks were placed ahead of it. Recorded only. */
     base_prompt?: unknown;
   }>();
+
+  const providerId = body.provider === undefined || body.provider === null ? "oxen" : acceptProviderId(body.provider);
+  if (!providerId) {
+    throw new HTTPException(400, { message: "Unknown provider" });
+  }
+  if (providerId !== "oxen") {
+    return generateWithProvider(c, user, providerId, body);
+  }
+  const apiKey = await requireOxenKey(user, c.env);
 
   const mode = body.mode;
   if (mode === "chat" || !(mode in MODE_META)) {

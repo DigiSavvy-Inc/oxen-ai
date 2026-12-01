@@ -70,7 +70,12 @@ export function defaultsAfterRun(previous: ComposerDefaults | null, run: Compose
   if (previous?.pinned && previous.model) {
     return run.model === previous.model ? { ...previous, settings: run.settings } : previous;
   }
-  return { mode: run.mode, model: run.model, settings: run.settings };
+  return {
+    mode: run.mode,
+    model: run.model,
+    settings: run.settings,
+    ...(run.provider ? { provider: run.provider } : {}),
+  };
 }
 
 export type ProjectComposerState = {

@@ -29,6 +29,7 @@ import {
   type JobFilter,
 } from "../lib/project-jobs";
 import { runModes } from "../lib/mode-icons";
+import { recordCostLabel, recordProviderLabel, runningOnLabel } from "../lib/providers";
 import { jobStatus } from "../../worker/job-record";
 import { referenceRoleLabel } from "../../worker/schema";
 import { FoldedPrompt } from "./CopyPrompt";
@@ -58,7 +59,22 @@ type Props = {
   onRefresh: () => void;
   /** Start a job from the brief with the project model. */
   onNewJob: () => void;
+  /** More than one provider key is saved, so Oxen jobs are named too. */
+  providerNames?: boolean;
 };
+
+/** "VideoRouter · atlascloud · $1.02 charged", or just the cost for an Oxen job with one key. */
+function jobCostText(job: ProjectJob, namesOn: boolean): string | null {
+  const who = recordProviderLabel(job.provider, job.providerHost, namesOn);
+  const cost =
+    job.actualCost != null || job.costMax != null
+      ? recordCostLabel({ estimate: job.cost, max: job.costMax, actual: job.actualCost })
+      : job.cost != null
+        ? jobCostLabel(job.cost)
+        : null;
+  const parts = [who, cost].filter((part): part is string => Boolean(part));
+  return parts.length > 0 ? parts.join(" · ") : null;
+}
 
 function outputPreview(output: ProjectJobOutput): string {
   return output.thumbUrl || output.resultUrl || "";
@@ -372,7 +388,9 @@ export function ProjectJobs(props: Props) {
                       {ran}
                     </time>
                     {` · ${modelLabel(job.model)} · ${jobModeLabel(job.mode)}`}
-                    {job.cost != null ? ` · ${jobCostLabel(job.cost)}` : ""}
+                    {jobCostText(job, props.providerNames === true)
+                      ? ` · ${jobCostText(job, props.providerNames === true)}`
+                      : ""}
                   </span>
                   {error && (status === "failed" || status === "partial" || status === "cancelled") ? (
                     <span className="job-row-error" title={error}>
@@ -380,7 +398,11 @@ export function ProjectJobs(props: Props) {
                     </span>
                   ) : null}
                 </span>
-                <span className={`job-status is-${status}`}>{jobStatusLabel(status)}</span>
+                <span className={`job-status is-${status}`}>
+                  {(status === "running" || status === "queued"
+                    ? runningOnLabel(job.provider, props.providerNames === true)
+                    : null) ?? jobStatusLabel(status)}
+                </span>
               </button>
               {expanded ? (
                 <div className="job-detail">
@@ -442,7 +464,7 @@ export function ProjectJobs(props: Props) {
                     </div>
                     <div>
                       <dt>Cost</dt>
-                      <dd>{job.cost != null ? jobCostLabel(job.cost) : "—"}</dd>
+                      <dd>{jobCostText(job, props.providerNames === true) ?? "—"}</dd>
                     </div>
                     <div>
                       <dt>Outputs</dt>

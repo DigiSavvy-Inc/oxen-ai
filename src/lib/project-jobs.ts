@@ -219,6 +219,8 @@ export function rerunBodyForJob(job: ProjectJob): RerunPlan {
     model: job.model,
     num_generations: 1,
   };
+  // A re-run goes back to the provider that ran it; its model id means nothing elsewhere.
+  if (job.provider && job.provider !== "oxen") body.provider = job.provider;
   for (const [field, value] of Object.entries(job.settings)) {
     if (field === "num_generations") continue;
     if (field === "capture_last_frame") {

@@ -7,11 +7,33 @@
  * No bindings here: the client imports the ids and kinds.
  */
 
-export const PROVIDER_IDS = ["oxen"] as const;
+export const PROVIDER_IDS = ["oxen", "videorouter"] as const;
 
 export type ProviderId = (typeof PROVIDER_IDS)[number];
 
 export const DEFAULT_PROVIDER: ProviderId = "oxen";
+
+/** Display names. Every surface that names a provider goes through `providerDisplayLabel`. */
+export const PROVIDER_LABELS: Record<ProviderId, string> = {
+  oxen: "Oxen",
+  videorouter: "VideoRouter",
+};
+
+/**
+ * The words Studio shows for who ran (or will run) a job: "VideoRouter", or with the host that
+ * ran it, "VideoRouter · atlascloud". An unknown id reads as Oxen, like rowProviderId.
+ */
+export function providerDisplayLabel(provider: unknown, host?: string | null): string {
+  const id = acceptProviderId(provider) ?? DEFAULT_PROVIDER;
+  const label = PROVIDER_LABELS[id];
+  const where = typeof host === "string" ? host.trim() : "";
+  return where && where.toLowerCase() !== label.toLowerCase() ? `${label} · ${where}` : label;
+}
+
+/** A provider's answer about the user's own request. Safe to show them, like OxenApiError. */
+export class ProviderApiError extends Error {
+  override name = "ProviderApiError";
+}
 
 /** What a provider can make. Chat is Oxen-only and never reaches the generic path. */
 export type ProviderKind = "image" | "video" | "audio" | "chat";
@@ -80,6 +102,9 @@ export interface Provider {
   canCancel: boolean;
   /** Most outputs one Generate press may ask for. */
   maxCount: number;
+  /** Where Buy Credits links while this provider is selected. */
+  billingUrl?: string;
+  /** Models ready for the composer (Oxen: catalog entries; others: their control summaries). */
   listModels(key: string): Promise<unknown[]>;
   /** A price for `job`, or null when the provider has no quote endpoint (the composer estimates). */
   quote(key: string, job: ProviderJob, settings: ProviderSettings): Promise<ProviderQuote | null>;

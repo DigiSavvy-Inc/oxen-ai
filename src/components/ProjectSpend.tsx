@@ -11,12 +11,22 @@ import {
   type SpendUnit,
 } from "../../worker/project-spend";
 import { Loader } from "./Loader";
+import { providerDisplayLabel } from "../lib/providers";
 
 type Props = {
   projectId: string;
 };
 
 const KIND_LABELS: Record<SpendKind, string> = { image: "Images", video: "Video", audio: "Audio" };
+
+/** "VideoRouter $1.92 · Oxen $0.40", shown once a job ran somewhere other than Oxen (#92). */
+function spendProviderLine(spend: ProjectSpendJson): string | null {
+  const entries = Object.entries(spend.providers ?? {}).filter(([, total]) => total && total.jobs > 0);
+  if (!entries.some(([id]) => id !== "oxen")) return null;
+  return entries
+    .map(([id, total]) => `${providerDisplayLabel(id)} ${jobCostLabel(total?.usd ?? 0)}`)
+    .join(" · ");
+}
 
 const RANGE_LABELS: Record<SpendRange, string> = {
   all: "All time",
@@ -212,8 +222,11 @@ export function ProjectSpend(props: Props) {
               {spend.firstCostedAt ? ` Costs are recorded from ${firstCostedLabel(spend.firstCostedAt)}.` : ""}
             </p>
           ) : null}
+          {spendProviderLine(spend) ? <p className="spend-note spend-providers">{spendProviderLine(spend)}</p> : null}
           <p className="spend-note">
-            Figures are Studio’s estimates at the time of each run, not Oxen’s bill.
+            {(spend.actualJobs ?? 0) > 0
+              ? `${spend.actualJobs} of ${jobsLabel(spend.total.jobs)} use what the provider actually charged. The rest are Studio’s estimates at the time of each run, not Oxen’s bill.`
+              : "Figures are Studio’s estimates at the time of each run, not Oxen’s bill."}
           </p>
         </>
       ) : null}

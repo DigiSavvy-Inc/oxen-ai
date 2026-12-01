@@ -40,6 +40,8 @@ export function estimateGenerationWait(opts: {
   progress?: number | null;
   typicalSeconds?: number | null;
   nowMs?: number;
+  /** Who runs the job, when it is not Oxen ("VideoRouter"). The headline then names it. */
+  providerLabel?: string | null;
 }): {
   phase: WaitPhase;
   elapsedSeconds: number;
@@ -81,7 +83,11 @@ export function estimateGenerationWait(opts: {
     remainingSeconds,
     percent,
     typicalSeconds: typical,
-    headline: waitHeadline(phase, opts.mediaType, elapsedSeconds),
+    headline: opts.providerLabel
+      ? phase === "queued"
+        ? `Queued on ${opts.providerLabel}…`
+        : `Running on ${opts.providerLabel}…`
+      : waitHeadline(phase, opts.mediaType, elapsedSeconds),
     remainingText:
       remainingFromEta != null || elapsedSeconds < typical
         ? remainingLabel(remainingSeconds)

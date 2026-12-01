@@ -1,5 +1,6 @@
 import { oxenProvider } from "./oxen";
 import { DEFAULT_PROVIDER, type Provider, type ProviderId } from "./types";
+import { videoRouterProvider } from "./videorouter";
 
 export * from "./types";
 
@@ -10,6 +11,7 @@ export * from "./types";
  */
 export const PROVIDERS: Record<ProviderId, Provider> = {
   oxen: oxenProvider,
+  videorouter: videoRouterProvider,
 };
 
 export function getProvider(id: ProviderId): Provider {
