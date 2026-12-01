@@ -1,4 +1,5 @@
 import { videoStillTime } from "../../worker/video-thumb";
+import { galleryPreviewIsImage } from "./gallery-thumbs";
 
 const MAX_EDGE = 320;
 const CONCURRENT = 2;
@@ -28,6 +29,36 @@ function release(): void {
 
 export function videoStillKey(src: string, seconds: number): string {
   return `${seconds}\n${src}`;
+}
+
+/** A JPEG already grabbed for this file and capture time. */
+export function cachedVideoStill(src: string, seconds: number): string | null {
+  if (!src) return null;
+  return frames.get(videoStillKey(src, seconds)) ?? null;
+}
+
+/**
+ * An image we can paint in a small video tile.
+ * A stored thumbnail wins. The last frame is the fallback image. A video file is neither.
+ */
+export function videoImagePoster(
+  thumbUrl?: string | null,
+  lastFrameUrl?: string | null,
+): string | null {
+  if (thumbUrl && galleryPreviewIsImage(thumbUrl)) return thumbUrl;
+  if (lastFrameUrl && galleryPreviewIsImage(lastFrameUrl)) return lastFrameUrl;
+  return null;
+}
+
+/** The clip to grab a still from when the tile has no image yet. */
+export function videoStillSource(
+  mediaType: string | null | undefined,
+  resultUrl: string | null | undefined,
+  poster: string | null,
+): string | null {
+  if (poster || mediaType !== "video") return null;
+  const src = resultUrl?.trim() ?? "";
+  return src || null;
 }
 
 function paint(video: HTMLVideoElement): string | null {

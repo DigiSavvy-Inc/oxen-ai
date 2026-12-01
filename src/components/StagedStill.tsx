@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type MouseEvent } from "react";
 import { galleryPreviewIsImage } from "../lib/gallery-thumbs";
+import { useCapturedVideoStill } from "../lib/use-video-still";
 
 const FULL_EDGE = 2048;
 
@@ -182,6 +183,8 @@ export function StagedVideo({
   onClick,
 }: VideoProps) {
   const posterImage = imagePoster(poster);
+  const captured = useCapturedVideoStill(posterImage ? null : src);
+  const frameUrl = posterImage || captured;
   const videoNode = useRef<HTMLVideoElement | null>(null);
   const [forSrc, setForSrc] = useState(src);
   const [ready, setReady] = useState(false);
@@ -190,11 +193,13 @@ export function StagedVideo({
     if (frame) return frame;
     return posterImage ? { url: posterImage, ratio: cachedRatio(posterImage) } : null;
   });
+  const standIn =
+    still ?? (frameUrl ? { url: frameUrl, ratio: cachedRatio(frameUrl) } : null);
   if (forSrc !== src) {
     const frame = visibleVideoFrame(src);
     setForSrc(src);
     setReady(false);
-    setStill(frame ? frame : posterImage ? { url: posterImage, ratio: cachedRatio(posterImage) } : null);
+    setStill(frame ? frame : frameUrl ? { url: frameUrl, ratio: cachedRatio(frameUrl) } : null);
   }
 
   const reveal = (video: HTMLVideoElement | null) => {
@@ -213,10 +218,10 @@ export function StagedVideo({
   }, [autoPlay, src]);
   const video = (
     <video
-      className={joinClass(className, still && "staged-sharp", still && ready && "is-ready")}
+      className={joinClass(className, standIn && "staged-sharp", standIn && ready && "is-ready")}
       src={src}
       aria-label={label}
-      poster={posterImage ?? undefined}
+      poster={frameUrl ?? undefined}
       controls={controls}
       autoPlay={autoPlay}
       loop={loop}
@@ -229,23 +234,23 @@ export function StagedVideo({
       onClick={onClick}
     />
   );
-  if (!still) return video;
+  if (!standIn) return video;
 
-  const size = scale && still.ratio ? frameSize(still.ratio) : null;
-  const frame = frameProps(scale, still.ratio);
+  const size = scale && standIn.ratio ? frameSize(standIn.ratio) : null;
+  const frame = frameProps(scale, standIn.ratio);
   return (
     <span className={frame.className} style={frame.style} onClick={onClick}>
       <img
         className={joinClass(className, "staged-base")}
-        src={still.url}
+        src={standIn.url}
         alt=""
         decoding="sync"
         width={size?.width}
         height={size?.height}
         onLoad={(event) => {
           const img = event.currentTarget;
-          if (!still.ratio && img.naturalWidth > 0) {
-            setStill({ url: still.url, ratio: img.naturalWidth / img.naturalHeight });
+          if (!standIn.ratio && img.naturalWidth > 0) {
+            setStill({ url: standIn.url, ratio: img.naturalWidth / img.naturalHeight });
           }
         }}
       />

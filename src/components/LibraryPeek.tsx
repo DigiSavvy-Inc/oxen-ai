@@ -1,4 +1,7 @@
 import { useState } from "react";
+import { useCapturedVideoStill } from "../lib/use-video-still";
+import { videoImagePoster } from "../lib/video-still";
+import { VideoTileStill } from "./VideoTileStill";
 import { MODE_LABELS, type Generation, type GenerationMode } from "../lib/api";
 import { isActiveGeneration } from "../lib/batches";
 import { libraryRefFromGeneration } from "../lib/library-refs";
@@ -21,6 +24,40 @@ function fitSlides(variants: Generation[]): FitSlide[] {
       poster: item.thumbUrl || null,
     }];
   });
+}
+
+function PeekVideo({
+  src,
+  thumbUrl,
+  lastFrameUrl,
+}: {
+  src: string;
+  thumbUrl?: string | null;
+  lastFrameUrl?: string | null;
+}) {
+  const poster = videoImagePoster(thumbUrl, lastFrameUrl);
+  const captured = useCapturedVideoStill(poster ? null : src);
+  const frame = poster || captured;
+  return <video src={src} poster={frame || undefined} controls playsInline />;
+}
+
+function PeekVariantThumb({ item, index }: { item: Generation; index: number }) {
+  if (item.mediaType === "video") {
+    return (
+      <VideoTileStill
+        mediaType={item.mediaType}
+        thumbUrl={item.thumbUrl}
+        lastFrameUrl={item.lastFrameUrl}
+        resultUrl={item.resultUrl}
+        fallback={<span>{index + 1}</span>}
+      />
+    );
+  }
+  if (item.thumbUrl || item.lastFrameUrl) {
+    return <img src={item.thumbUrl || item.lastFrameUrl || ""} alt="" />;
+  }
+  if (item.resultUrl) return <img src={item.resultUrl} alt="" />;
+  return <span>{index + 1}</span>;
 }
 
 function PeekStill({ generation }: { generation: Generation }) {
@@ -123,7 +160,11 @@ export function LibraryPeek({
             {generation.mediaType === "video" && generation.resultUrl ? (
               <div className="last-frame-pair">
                 {generation.lastFrameUrl ? <LastFrameStill src={generation.lastFrameUrl} /> : null}
-                <video src={generation.resultUrl} controls playsInline />
+                <PeekVideo
+                  src={generation.resultUrl}
+                  thumbUrl={generation.thumbUrl}
+                  lastFrameUrl={generation.lastFrameUrl}
+                />
               </div>
             ) : generation.mediaType === "audio" && generation.resultUrl ? (
               <audio className="result-audio" src={generation.resultUrl} controls preload="metadata" />
@@ -192,13 +233,7 @@ export function LibraryPeek({
                     aria-current={isCurrent ? "true" : undefined}
                     onClick={() => onSelectVariant(item.id)}
                   >
-                    {item.thumbUrl || item.lastFrameUrl ? (
-                      <img src={item.thumbUrl || item.lastFrameUrl || ""} alt="" />
-                    ) : item.resultUrl && item.mediaType !== "video" ? (
-                      <img src={item.resultUrl} alt="" />
-                    ) : (
-                      <span>{index + 1}</span>
-                    )}
+                    <PeekVariantThumb item={item} index={index} />
                   </button>
                 </div>
               );

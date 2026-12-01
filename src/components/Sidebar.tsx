@@ -52,7 +52,9 @@ import { Loader } from "./Loader";
 import { PanelPlaceSwitch } from "./PanelPlace";
 import { ModelName } from "./ModeIcon";
 import { elsewhereLabel, generationProviderText } from "../lib/providers";
+import { videoImagePoster } from "../lib/video-still";
 import { StagedStill, StagedVideo } from "./StagedStill";
+import { VideoTileStill } from "./VideoTileStill";
 
 function tileSrc(item: Generation, allowFull = false): string | null {
   return tilePreviewUrl(item) || (allowFull ? item.resultUrl : null);
@@ -76,15 +78,17 @@ function TileFace({ item, allowFull = false }: { item: Generation; allowFull?: b
   if (src && item.mediaType === "image") {
     return <img src={src} alt="" loading="lazy" decoding="async" draggable={false} />;
   }
-  if (item.mediaType === "video" && (item.thumbUrl || item.lastFrameUrl)) {
+  if (
+    item.mediaType === "video" &&
+    (videoImagePoster(item.thumbUrl, item.lastFrameUrl) || item.resultUrl)
+  ) {
     return (
       <>
-        <img
-          src={item.thumbUrl || item.lastFrameUrl || ""}
-          alt=""
-          loading="lazy"
-          decoding="async"
-          draggable={false}
+        <VideoTileStill
+          mediaType={item.mediaType}
+          thumbUrl={item.thumbUrl}
+          lastFrameUrl={item.lastFrameUrl}
+          resultUrl={item.resultUrl}
         />
         <VideoPlayMark />
       </>

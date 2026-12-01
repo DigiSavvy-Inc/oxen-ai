@@ -23,6 +23,7 @@ import { Loader } from "./Loader";
 import { ModeIcons } from "./ModeIcon";
 import { elsewhereLabel, providerDisplayLabel } from "../lib/providers";
 import { StagedStill, StagedVideo } from "./StagedStill";
+import { VideoTileStill } from "./VideoTileStill";
 
 function fitSlides(variants: Generation[]): FitSlide[] {
   return variants.flatMap((item) => {
@@ -34,6 +35,28 @@ function fitSlides(variants: Generation[]): FitSlide[] {
       poster: item.thumbUrl || null,
     }];
   });
+}
+
+function VariationThumbFace({ item, index }: { item: Generation; index: number }) {
+  const waiting = isActiveGeneration(item) && !item.resultUrl && !item.thumbUrl;
+  const placeholder = (
+    <span className="variation-placeholder">{waiting ? <Loader size="sm" /> : index + 1}</span>
+  );
+  if (item.mediaType === "video") {
+    return (
+      <VideoTileStill
+        mediaType={item.mediaType}
+        thumbUrl={item.thumbUrl}
+        lastFrameUrl={item.lastFrameUrl}
+        resultUrl={item.resultUrl}
+        fallback={placeholder}
+      />
+    );
+  }
+  if (item.thumbUrl || item.lastFrameUrl) {
+    return <img src={item.thumbUrl || item.lastFrameUrl || ""} alt="" draggable={false} />;
+  }
+  return placeholder;
 }
 
 function startHistoryDrag(event: DragEvent<HTMLElement>, item: Generation) {
@@ -439,17 +462,7 @@ export function Canvas({
                     aria-label={`Variation ${index + 1}${item.mediaType === "video" ? ", video" : item.mediaType === "audio" ? ", audio" : ""}`}
                     aria-current={item.id === generation.id ? "true" : undefined}
                   >
-                    {item.thumbUrl || item.lastFrameUrl ? (
-                      <img src={item.thumbUrl || item.lastFrameUrl || ""} alt="" draggable={false} />
-                    ) : (
-                      <span className="variation-placeholder">
-                        {isActiveGeneration(item) && !item.resultUrl && !item.thumbUrl ? (
-                          <Loader size="sm" />
-                        ) : (
-                          index + 1
-                        )}
-                      </span>
-                    )}
+                    <VariationThumbFace item={item} index={index} />
                     {item.mediaType === "video" && item.resultUrl ? (
                       <span className="variation-play" aria-hidden>
                         ▶

@@ -1,12 +1,11 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { type ReactNode } from "react";
 import { shortenFileName } from "../lib/files";
 import {
   galleryPreviewIsImage,
   gallerySlotSrc,
   type GalleryThumbSlot,
 } from "../lib/gallery-thumbs";
-import { captureVideoStill } from "../lib/video-still";
-import { DEFAULT_VIDEO_THUMB_SECONDS } from "../../worker/video-thumb";
+import { useCapturedVideoStill, VideoThumbSecondsContext } from "../lib/use-video-still";
 
 type Props = {
   kind: "image" | "video" | "audio";
@@ -14,8 +13,6 @@ type Props = {
   preview: string;
   slot: GalleryThumbSlot;
 };
-
-const VideoThumbSecondsContext = createContext(DEFAULT_VIDEO_THUMB_SECONDS);
 
 export function VideoThumbSecondsProvider({
   seconds,
@@ -28,19 +25,8 @@ export function VideoThumbSecondsProvider({
 }
 
 export function GalleryThumb({ kind, name, preview, slot }: Props) {
-  const seconds = useContext(VideoThumbSecondsContext);
   const image = galleryPreviewIsImage(preview);
-  const [still, setStill] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (kind !== "video" || !preview || image) return;
-    const controller = new AbortController();
-    setStill(null);
-    void captureVideoStill(preview, seconds, controller.signal).then((url) => {
-      if (!controller.signal.aborted) setStill(url);
-    });
-    return () => controller.abort();
-  }, [image, kind, preview, seconds]);
+  const still = useCapturedVideoStill(kind === "video" && preview && !image ? preview : null);
 
   if (kind === "audio" || (!image && kind !== "video")) {
     return <span className="gallery-audio">{shortenFileName(name, 12)}</span>;
