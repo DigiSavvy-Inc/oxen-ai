@@ -239,10 +239,10 @@ describe("VideoRouter poll", () => {
 
   it("reads the host from the job id, then a host-prefixed model id, never from body fields", () => {
     expect(videoRouterHost("toapis:tsk_vid_01")).toBe("toapis");
-    expect(videoRouterHost("toapis:tsk:vid", "atlascloud/seedance-2.0")).toBe("toapis");
-    expect(videoRouterHost("vid_1", "atlascloud/seedance-2.0")).toBe("atlascloud");
-    expect(videoRouterHost("vid_1", "wan-3.0")).toBeNull();
-    expect(videoRouterHost(":odd", "")).toBeNull();
+    expect(videoRouterHost("toapis:tsk:vid")).toBe("toapis");
+    // No prefix on the job id: the host is unknown. The model id is never used as proof.
+    expect(videoRouterHost("vid_1")).toBeNull();
+    expect(videoRouterHost(":odd")).toBeNull();
     expect(pollFromVideo({ id: "vid_1", status: "queued", host: "fal", provider: "fal" }).host).toBeNull();
     // A body without an id falls back to the id Studio asked about.
     expect(pollFromVideo({ status: "queued" }, "fal:abc").host).toBe("fal");
@@ -346,7 +346,7 @@ describe("VideoRouter enqueue", () => {
     ).catch((caught: unknown) => caught);
     expect(err).toBeInstanceOf(ProviderPartialEnqueue);
     const partial = err as ProviderPartialEnqueue;
-    expect(partial.created).toEqual([{ jobId: "vid_1", status: "queued", host: "atlascloud" }]);
+    expect(partial.created).toEqual([{ jobId: "vid_1", status: "queued", host: null }]);
     expect(partial.wanted).toBe(3);
     expect(partial.reason).toBe("Insufficient balance");
     expect(n).toBe(2);

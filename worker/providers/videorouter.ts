@@ -270,18 +270,13 @@ export function studioStatus(status: unknown): string {
 /**
  * The host that runs a job. VideoRouter's create and poll bodies are only
  * `{ id, status, data, error, cost_usd }`, with no host field; the host is the job id's prefix before
- * the first colon ("toapis:tsk_vid_01…" → "toapis"). Without one, a host-prefixed model id
- * ("atlascloud/seedance-2.0") names it. A bare routed model name names none.
+ * the first colon ("toapis:tsk_vid_01…" → "toapis"). Without one the host is unknown: the model id is
+ * what was asked for, not proof of which host ran a routed job, so it is never used.
  */
-export function videoRouterHost(jobId: unknown, model?: unknown): string | null {
+export function videoRouterHost(jobId: unknown): string | null {
   if (typeof jobId === "string") {
     const colon = jobId.indexOf(":");
     const prefix = colon > 0 ? jobId.slice(0, colon).trim() : "";
-    if (prefix) return prefix;
-  }
-  if (typeof model === "string") {
-    const slash = model.indexOf("/");
-    const prefix = slash > 0 ? model.slice(0, slash).trim() : "";
     if (prefix) return prefix;
   }
   return null;
@@ -393,7 +388,7 @@ export async function enqueueVideoRouterJobs(
       })) as Record<string, unknown>;
       const id = typeof data.id === "string" ? data.id : "";
       if (!id) throw new VideoRouterError("VideoRouter returned no job id", 502);
-      created.push({ jobId: id, status: studioStatus(data.status), host: videoRouterHost(id, job.model) });
+      created.push({ jobId: id, status: studioStatus(data.status), host: videoRouterHost(id) });
     } catch (err) {
       if (created.length === 0) throw err;
       console.error("videorouter partial enqueue", err instanceof Error ? err.name : "unknown");

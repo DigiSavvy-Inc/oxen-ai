@@ -59,12 +59,14 @@ export type ProviderEnqueued = {
  */
 export class ProviderPartialEnqueue extends Error {
   override name = "ProviderPartialEnqueue";
-  constructor(
-    readonly created: ProviderEnqueued[],
-    readonly wanted: number,
-    readonly reason: string,
-  ) {
+  readonly created: ProviderEnqueued[];
+  readonly wanted: number;
+  readonly reason: string;
+  constructor(created: ProviderEnqueued[], wanted: number, reason: string) {
     super(`Only ${created.length} of ${wanted} jobs were created: ${reason}`);
+    this.created = created;
+    this.wanted = wanted;
+    this.reason = reason;
   }
 }
 

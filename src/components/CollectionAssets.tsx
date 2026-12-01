@@ -261,7 +261,7 @@ export function CollectionAssets(props: CollectionAssetsProps) {
       {chosen.length > 0 ? (
         <CollectionAssetsBar
           count={chosen.length}
-          elsewhere={elsewhereLabel(chosen.map((entry) => entry.asset))}
+          elsewhere={elsewhereLabel(chosen)}
           downloading={downloading}
           deleting={deleting}
           onDownload={props.onDownload ? () => void downloadPicked() : undefined}
