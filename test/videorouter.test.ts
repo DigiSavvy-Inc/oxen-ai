@@ -12,7 +12,12 @@ import {
   saveProviderKey,
   saveProviderSettings,
 } from "../worker/providers/keys";
-import { providerDisplayLabel, type ProviderJob } from "../worker/providers/types";
+import {
+  partialEnqueueMessage,
+  providerDisplayLabel,
+  ProviderPartialEnqueue,
+  type ProviderJob,
+} from "../worker/providers/types";
 import {
   balanceFromResponse,
   controlsFromVideoRouterModel,
@@ -26,6 +31,7 @@ import {
   videoModelsFromList,
   videoRouterBody,
   videoRouterErrorText,
+  videoRouterHost,
   videoRouterProvider,
   VideoRouterError,
 } from "../worker/providers/videorouter";
@@ -214,20 +220,43 @@ describe("VideoRouter poll", () => {
   it("maps statuses and reads the result and the real charge", () => {
     expect(pollFromVideo({ id: "v1", status: "queued" })).toMatchObject({ status: "queued", costUsd: null });
     expect(pollFromVideo({ id: "v1", status: "in_progress" }).status).toBe("running");
+    // The live body is exactly { id, status, data, error, cost_usd }; the host is the id's prefix.
     const done = pollFromVideo({
-      id: "v1",
+      id: "toapis:tsk_vid_01",
       status: "completed",
-      data: [{ url: "https://cdn.videorouter.sh/v1.mp4" }],
-      cost_usd: 1.02,
-      host: "atlascloud",
+      data: [{ url: "https://videorouter.sh/media/out.mp4" }],
+      error: null,
+      cost_usd: 0.018568,
     });
     expect(done).toMatchObject({
       status: "succeeded",
-      resultUrl: "https://cdn.videorouter.sh/v1.mp4",
-      costUsd: 1.02,
+      resultUrl: "https://videorouter.sh/media/out.mp4",
+      costUsd: 0.018568,
       error: null,
-      host: "atlascloud",
+      host: "toapis",
     });
+  });
+
+  it("reads the host from the job id, then a host-prefixed model id, never from body fields", () => {
+    expect(videoRouterHost("toapis:tsk_vid_01")).toBe("toapis");
+    expect(videoRouterHost("toapis:tsk:vid", "atlascloud/seedance-2.0")).toBe("toapis");
+    expect(videoRouterHost("vid_1", "atlascloud/seedance-2.0")).toBe("atlascloud");
+    expect(videoRouterHost("vid_1", "wan-3.0")).toBeNull();
+    expect(videoRouterHost(":odd", "")).toBeNull();
+    expect(pollFromVideo({ id: "vid_1", status: "queued", host: "fal", provider: "fal" }).host).toBeNull();
+    // A body without an id falls back to the id Studio asked about.
+    expect(pollFromVideo({ status: "queued" }, "fal:abc").host).toBe("fal");
+  });
+
+  it("polls a job id with a colon, URL-encoded", async () => {
+    let url = "";
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      url = String(input);
+      return new Response(JSON.stringify({ id: "toapis:tsk_vid_01", status: "in_progress", data: null, error: null }));
+    }) as typeof fetch;
+    const polled = await videoRouterProvider.poll("llmr_sk_x", "toapis:tsk_vid_01");
+    expect(url).toBe("https://videorouter.sh/v1/videos/toapis%3Atsk_vid_01");
+    expect(polled).toMatchObject({ status: "running", host: "toapis" });
   });
 
   it("a failed job reports its error and costs nothing (refunded)", () => {
@@ -277,13 +306,15 @@ describe("VideoRouter enqueue", () => {
         body: String(init?.body),
       });
       n += 1;
-      return new Response(JSON.stringify({ id: `vid_${n}`, status: "queued" }), { status: 200 });
+      return new Response(JSON.stringify({ id: `toapis:vid_${n}`, status: "queued", data: null, error: null }), {
+        status: 200,
+      });
     }) as typeof fetch;
     const created = await enqueueVideoRouterJobs("llmr_sk_test", job({ count: 3 }), {});
     expect(created).toEqual([
-      { jobId: "vid_1", status: "queued" },
-      { jobId: "vid_2", status: "queued" },
-      { jobId: "vid_3", status: "queued" },
+      { jobId: "toapis:vid_1", status: "queued", host: "toapis" },
+      { jobId: "toapis:vid_2", status: "queued", host: "toapis" },
+      { jobId: "toapis:vid_3", status: "queued", host: "toapis" },
     ]);
     expect(seen.map((call) => call.url)).toEqual(Array(3).fill("https://videorouter.sh/v1/videos"));
     expect(new Set(seen.map((call) => call.idempotency)).size).toBe(3);
@@ -291,15 +322,37 @@ describe("VideoRouter enqueue", () => {
     expect(JSON.parse(seen[0]!.body)).not.toHaveProperty("n");
   });
 
-  it("caps the count, and keeps the jobs already created when a later one fails", async () => {
+  it("caps the count at the provider maximum", async () => {
+    let n = 0;
+    globalThis.fetch = (async () => {
+      n += 1;
+      return new Response(JSON.stringify({ id: `vid_${n}`, status: "queued" }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const created = await enqueueVideoRouterJobs("llmr_sk_test", job({ count: 9 }), {});
+    expect(created).toHaveLength(4);
+  });
+
+  it("a later failure is not silent: it throws with the jobs already created and the count wanted", async () => {
     let n = 0;
     globalThis.fetch = (async () => {
       n += 1;
       if (n === 2) return new Response(JSON.stringify({ error: { message: "Insufficient balance" } }), { status: 402 });
       return new Response(JSON.stringify({ id: `vid_${n}`, status: "queued" }), { status: 200 });
     }) as unknown as typeof fetch;
-    const created = await enqueueVideoRouterJobs("llmr_sk_test", job({ count: 9 }), {});
-    expect(created).toEqual([{ jobId: "vid_1", status: "queued" }]);
+    const err = await enqueueVideoRouterJobs(
+      "llmr_sk_test",
+      job({ count: 3, model: "atlascloud/seedance-2.0" }),
+      {},
+    ).catch((caught: unknown) => caught);
+    expect(err).toBeInstanceOf(ProviderPartialEnqueue);
+    const partial = err as ProviderPartialEnqueue;
+    expect(partial.created).toEqual([{ jobId: "vid_1", status: "queued", host: "atlascloud" }]);
+    expect(partial.wanted).toBe(3);
+    expect(partial.reason).toBe("Insufficient balance");
+    expect(n).toBe(2);
+    expect(partialEnqueueMessage("VideoRouter", 1, 3, partial.reason)).toBe(
+      "VideoRouter took 1 of 3 jobs; the rest were not sent (Insufficient balance). Only the 1 shown will run and be charged.",
+    );
   });
 
   it("throws the router's message when nothing was created", async () => {
@@ -413,6 +466,7 @@ describe("VideoRouter keys and settings", () => {
       hasKey: true,
       settings: {},
       canCancel: false,
+      quotes: true,
       kinds: ["video"],
     });
     expect(JSON.stringify(listed)).not.toContain("llmr_sk_secret");

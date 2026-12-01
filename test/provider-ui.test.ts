@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { deleteChoices } from "../src/lib/media-delete";
 import { estimateGenerationWait } from "../src/lib/progress";
 import {
+  chargeDiffersFromQuote,
   effectiveProvider,
   elsewhereLabel,
   generationProviderText,
@@ -27,6 +28,7 @@ function summary(id: "oxen" | "videorouter", hasKey: boolean): ProviderSummary {
     settings: {},
     kinds: id === "oxen" ? ["image", "video", "audio", "chat"] : ["video"],
     canCancel: id === "oxen",
+    quotes: id !== "oxen",
     maxCount: 4,
   };
 }
@@ -57,16 +59,33 @@ const TEXT_ONLY: VideoRouterControls = {
 };
 
 describe("quote on Generate", () => {
-  it("shows one price, or the estimate and the most it could cost", () => {
-    expect(quoteLabel({ estimateUsd: 0.99, maxUsd: 0.99 })).toBe("$0.99");
-    expect(quoteLabel({ estimateUsd: 0.99, maxUsd: 1.55 })).toBe("$0.99, up to $1.55");
+  // A quote is an estimate, never a ceiling: a live job quoted $0.013061 (max equal) cost $0.018568.
+  it("words the quote as an estimate, with the likely top when fallbacks are on", () => {
+    expect(quoteLabel({ estimateUsd: 0.99, maxUsd: 0.99 })).toBe("about $0.99");
+    expect(quoteLabel({ estimateUsd: 0.99, maxUsd: 1.55 })).toBe("about $0.99, up to about $1.55");
+    expect(quoteLabel({ estimateUsd: 0.013061, maxUsd: 0.013061 })).toBe("about $0.013");
   });
 
-  it("a job record shows the real charge once known", () => {
-    expect(recordCostLabel({ estimate: 0.99, max: 1.55, actual: 1.02 })).toBe("$1.02 charged");
-    expect(recordCostLabel({ estimate: 0.99, max: 1.55 })).toBe("$0.99, up to $1.55");
-    expect(recordCostLabel({ estimate: 0.99, max: 0.99 })).toBe("$0.99");
+  it("a job record shows the real charge once known, and the quote too when they differ", () => {
+    expect(recordCostLabel({ estimate: 0.013061, max: 0.013061, actual: 0.018568 })).toBe(
+      "Quoted $0.013 · Charged $0.019",
+    );
+    expect(recordCostLabel({ estimate: 0.99, max: 1.55, actual: 1.02 })).toBe("Quoted $0.99 · Charged $1.02");
+    // Within a cent and 5%: just the charge.
+    expect(recordCostLabel({ estimate: 0.99, max: 0.99, actual: 0.994 })).toBe("$0.99 charged");
+    expect(recordCostLabel({ estimate: null, actual: 1.02 })).toBe("$1.02 charged");
+    expect(recordCostLabel({ estimate: 0.99, max: 1.55 })).toBe("about $0.99, up to about $1.55");
+    expect(recordCostLabel({ estimate: 0.99, max: 0.99 })).toBe("about $0.99");
+    // An Oxen estimate has no recorded maximum and keeps its plain price.
+    expect(recordCostLabel({ estimate: 0.99 })).toBe("$0.99");
     expect(recordCostLabel({ estimate: null })).toBeNull();
+  });
+
+  it("only flags a charge more than a cent, or more than 5%, away from the quote", () => {
+    expect(chargeDiffersFromQuote(1, 1.009)).toBe(false);
+    expect(chargeDiffersFromQuote(1, 1.02)).toBe(true);
+    expect(chargeDiffersFromQuote(0.1, 0.106)).toBe(true);
+    expect(chargeDiffersFromQuote(0.1, 0.104)).toBe(false);
   });
 });
 

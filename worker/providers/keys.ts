@@ -170,6 +170,8 @@ export type ProviderSummary = {
   settings: ProviderSettings;
   kinds: readonly ProviderKind[];
   canCancel: boolean;
+  /** True when Studio must have this provider's quote before a job is sent. */
+  quotes: boolean;
   maxCount: number;
 };
 
@@ -211,6 +213,7 @@ export async function listUserProviders(
         settings,
         kinds: provider.kinds,
         canCancel: provider.canCancel,
+        quotes: provider.quotes,
         maxCount: provider.maxCount,
       };
     }),

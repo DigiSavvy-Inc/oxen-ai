@@ -265,9 +265,12 @@ import {
   acceptProviderId,
   acceptProviderSettings,
   getProvider,
+  partialEnqueueMessage,
   ProviderApiError,
+  ProviderPartialEnqueue,
   rowProviderId,
   type Provider,
+  type ProviderEnqueued,
   type ProviderId,
   type ProviderQuote,
 } from "./providers";
@@ -1808,6 +1811,7 @@ app.post("/api/galleries/files/delete", async (c) => {
   }
   const result = await deleteGalleryFiles(c.env, user.id, keys, {
     apiKey: await getOxenKey(user, c.env.ENCRYPTION_KEY),
+    keyFor: providerKeyResolver(c.env.DB, user, c.env.ENCRYPTION_KEY),
     fromOxen: parseFromOxenFlag(body.fromOxen),
   });
   return c.json({ ok: true, ...result });
@@ -2771,15 +2775,33 @@ async function generateWithProvider(
   }
   if (projectId) await assertProjectInRequestProfile(c, user.id, projectId);
 
-  // The quote is free; it is recorded with the rows so the job shows what it could cost.
+  // The quote is free; it is recorded with the rows so the job shows what it could cost. A provider
+  // that quotes never gets a job it could not price: nothing is sent, so nothing is charged.
   let quote: ProviderQuote | null = null;
+  let quoteError: unknown = null;
   try {
     quote = await provider.quote(apiKey, { ...job, count: 1 }, settings);
   } catch (err) {
+    quoteError = err;
     console.error("provider quote error", err instanceof Error ? err.name : "unknown");
   }
+  if (provider.quotes && !quote) {
+    const why = quoteError instanceof ProviderApiError ? ` (${quoteError.message.replace(/\.$/, "")})` : "";
+    throw new HTTPException(502, {
+      message: `${provider.label} could not price this job${why}, so it was not sent. Try again in a moment.`,
+    });
+  }
 
-  const enqueued = await provider.enqueue(apiKey, job, settings);
+  let enqueued: ProviderEnqueued[];
+  let warning: string | null = null;
+  try {
+    enqueued = await provider.enqueue(apiKey, job, settings);
+  } catch (err) {
+    if (!(err instanceof ProviderPartialEnqueue)) throw err;
+    // Some jobs exist (and may be charged); record them, and say the rest were not sent.
+    enqueued = err.created;
+    warning = partialEnqueueMessage(provider.label, err.created.length, err.wanted, err.reason);
+  }
   const now = Math.floor(Date.now() / 1000);
   const batchId = crypto.randomUUID();
   const profileId = await requestProfile(c, user);
@@ -2806,19 +2828,21 @@ async function generateWithProvider(
   for (const gen of enqueued) {
     const id = crypto.randomUUID();
     // `oxen_generation_id` is the remote job id for every provider (migrations/0035_providers.sql).
+    const host = gen.host?.trim() || null;
+    const rowParams = (host ? mergeStudioHost(paramsJson, host) : null) ?? paramsJson;
     await c.env.DB.prepare(
       `INSERT INTO generations
         (id, user_id, oxen_generation_id, provider, mode, model, prompt, status, media_type, params_json, batch_id, project_id, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
-      .bind(id, user.id, gen.jobId, provider.id, mode, job.model, job.prompt, gen.status, media, paramsJson, batchId, projectId, now, now)
+      .bind(id, user.id, gen.jobId, provider.id, mode, job.model, job.prompt, gen.status, media, rowParams, batchId, projectId, now, now)
       .run();
     await stampGenerationProfile(c.env.DB, user.id, id, profileId);
     saved.push({
       id,
       oxenGenerationId: gen.jobId,
       provider: provider.id,
-      providerHost: null as string | null,
+      providerHost: hostFromParams(rowParams),
       actualCostUsd: null as number | null,
       mode,
       model: job.model,
@@ -2843,7 +2867,7 @@ async function generateWithProvider(
       tags: [] as string[],
     });
   }
-  return c.json({ generations: saved, quote: total });
+  return c.json({ generations: saved, quote: total, ...(warning ? { warning } : {}) });
 }
 
 app.post("/api/generate", async (c) => {
@@ -3696,6 +3720,7 @@ app.post("/api/generations/delete", async (c) => {
   const rows = await findOwnedGenerations(c.env, user.id, ids);
   const result = await removeStudioGenerations(c.env, user.id, rows, {
     apiKey: await getOxenKey(user, c.env.ENCRYPTION_KEY),
+    keyFor: providerKeyResolver(c.env.DB, user, c.env.ENCRYPTION_KEY),
     fromOxen: parseFromOxenFlag(body.fromOxen),
   });
   return c.json({

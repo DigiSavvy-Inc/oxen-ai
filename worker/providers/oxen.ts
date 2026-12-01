@@ -38,6 +38,7 @@ export const oxenProvider: Provider = {
   label: PROVIDER_LABELS.oxen,
   kinds: ["image", "video", "audio", "chat"],
   canCancel: true,
+  quotes: false,
   maxCount: 4,
   listModels: (key) => listModels(key),
   // The composer prices Oxen models from their schema pricing; there is no quote endpoint.

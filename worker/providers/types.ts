@@ -46,7 +46,34 @@ export type ProviderQuote = {
   notes: string[];
 };
 
-export type ProviderEnqueued = { jobId: string; status: string };
+export type ProviderEnqueued = {
+  jobId: string;
+  status: string;
+  /** The host that took the job, when the provider routes between hosts. */
+  host?: string | null;
+};
+
+/**
+ * Thrown by `enqueue` when some outputs were created (and may be charged) and a later one failed.
+ * The route records the created jobs and tells the person how many of the wanted outputs were made.
+ */
+export class ProviderPartialEnqueue extends Error {
+  override name = "ProviderPartialEnqueue";
+  constructor(
+    readonly created: ProviderEnqueued[],
+    readonly wanted: number,
+    readonly reason: string,
+  ) {
+    super(`Only ${created.length} of ${wanted} jobs were created: ${reason}`);
+  }
+}
+
+/** The plain words for a run where only some of the outputs were created. */
+export function partialEnqueueMessage(label: string, made: number, wanted: number, reason: string): string {
+  const what = wanted === 1 ? "job" : "jobs";
+  const why = reason.trim().replace(/\.$/, "");
+  return `${label} took ${made} of ${wanted} ${what}; the rest were not sent${why ? ` (${why})` : ""}. Only the ${made} shown will run and be charged.`;
+}
 
 /** One poll of a remote job, in Studio's status words (queued, running, succeeded, failed, cancelled). */
 export type ProviderPoll = {
@@ -100,6 +127,11 @@ export interface Provider {
   kinds: readonly ProviderKind[];
   /** False when the provider has no cancel endpoint. The UI then offers Remove from Studio only. */
   canCancel: boolean;
+  /**
+   * True when `quote` prices a job. A job on such a provider is never sent without a quote: the
+   * composer waits for one, and /api/generate refuses when the provider cannot price the job.
+   */
+  quotes: boolean;
   /** Most outputs one Generate press may ask for. */
   maxCount: number;
   /** Where Buy Credits links while this provider is selected. */

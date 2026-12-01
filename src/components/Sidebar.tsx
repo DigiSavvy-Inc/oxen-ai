@@ -951,7 +951,11 @@ export function Sidebar({
             />
           ) : null}
           {onDelete ? (
-            <DeleteMenu count={livePicked.length} onChoose={(scope) => deleteIds(livePicked, scope)} />
+            <DeleteMenu
+              count={livePicked.length}
+              elsewhere={elsewhereLabel(pickedItems)}
+              onChoose={(scope) => deleteIds(livePicked, scope)}
+            />
           ) : null}
           {bulkNote ? <span className="history-bulk-note">{bulkNote}</span> : null}
         </div>

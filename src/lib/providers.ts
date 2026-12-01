@@ -14,6 +14,8 @@ export type ProviderSummary = {
   settings: ProviderSettings;
   kinds: string[];
   canCancel: boolean;
+  /** True when a job is never sent without this provider's quote. */
+  quotes: boolean;
   maxCount: number;
 };
 
@@ -26,15 +28,26 @@ export type ProviderQuote = {
 
 const VIDEO_MODES: GenerationMode[] = ["text-to-video", "reference-to-video", "video-to-video"];
 
+/** Dollars and cents; a few cents or less keep a third decimal so $0.013 does not read as $0.01. */
 function usd(amount: number): string {
-  return `$${amount.toFixed(2)}`;
+  return `$${amount.toFixed(Math.abs(amount) < 0.1 && amount !== 0 ? 3 : 2)}`;
 }
 
-/** "$0.99", or "$0.99, up to $1.55" when the job could cost more than the estimate. */
+/**
+ * "about $0.99", or "about $0.99, up to about $1.55" when the job could cost more. A provider's
+ * quote is an estimate, not a ceiling: the real charge is recorded after the job (a live
+ * VideoRouter job quoted $0.013 was charged $0.019).
+ */
 export function quoteLabel(quote: Pick<ProviderQuote, "estimateUsd" | "maxUsd">): string {
   const low = usd(quote.estimateUsd);
   const high = usd(quote.maxUsd);
-  return high !== low ? `${low}, up to ${high}` : low;
+  return high !== low ? `about ${low}, up to about ${high}` : `about ${low}`;
+}
+
+/** True when the real charge is more than a cent, or more than 5%, away from the quote. */
+export function chargeDiffersFromQuote(quoted: number, charged: number): boolean {
+  const gap = Math.abs(charged - quoted);
+  return gap > 0.01 || (quoted > 0 ? gap / quoted > 0.05 : gap > 0);
 }
 
 /**
@@ -58,12 +71,20 @@ export function runningOnLabel(provider: ProviderId | string | null | undefined,
   return label ? `Running on ${label}` : null;
 }
 
-/** A job's cost text: the real charge once known, else the estimate and, when higher, the maximum. */
+/**
+ * A job's cost text: the real charge once known (with the quote too when they differ, "Quoted
+ * $0.013 · Charged $0.019"), else the estimate and, when higher, the maximum.
+ */
 export function recordCostLabel(cost: { estimate: number | null; max?: number | null; actual?: number | null }): string | null {
-  if (cost.actual != null) return `${usd(cost.actual)} charged`;
+  if (cost.actual != null) {
+    return cost.estimate != null && chargeDiffersFromQuote(cost.estimate, cost.actual)
+      ? `Quoted ${usd(cost.estimate)} · Charged ${usd(cost.actual)}`
+      : `${usd(cost.actual)} charged`;
+  }
   if (cost.estimate == null) return null;
-  return cost.max != null && cost.max > cost.estimate
-    ? quoteLabel({ estimateUsd: cost.estimate, maxUsd: cost.max })
+  // A recorded maximum means a provider quoted it, and a quote is an estimate.
+  return cost.max != null
+    ? quoteLabel({ estimateUsd: cost.estimate, maxUsd: Math.max(cost.max, cost.estimate) })
     : usd(cost.estimate);
 }
 

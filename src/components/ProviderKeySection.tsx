@@ -97,8 +97,8 @@ export function ProviderKeySection({
               void run("Saving", async () => {
                 await api.saveProviderSettings(id, { allowFallbacks: next });
                 return next
-                  ? "Pricier fallback hosts are allowed. The price shows a maximum."
-                  : "Fallback is off. Jobs run on the quoted host at the quoted price.";
+                  ? "Pricier fallback hosts are allowed. The price shows a likely top too."
+                  : "Fallback is off. Jobs run only on the quoted host.";
               });
             }}
           />
@@ -107,8 +107,9 @@ export function ProviderKeySection({
       ) : null}
       {provider.hasKey ? (
         <p className="settings-hint">
-          Off: a job runs only on the host it was priced for, so the price shown is the price paid. On: {label} may
-          use another host if that one is busy, and Generate shows the most it could cost.
+          Off: a job runs only on the host it was priced for. On: {label} may use another host if that one is
+          busy, and Generate also shows the likely top price. Either way the price is {label}’s estimate; what it
+          actually charged is recorded after the job.
         </p>
       ) : null}
       {message ? <p className="settings-ok">{message}</p> : null}

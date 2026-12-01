@@ -282,6 +282,7 @@ function draftFromGalleryItem(item: GalleryItem): GalleryDraftItem {
     url: item.url,
     role: item.kind === "audio" ? undefined : item.role ? normalizeMediaRole(item.role) : undefined,
     label: item.label ?? undefined,
+    ...(item.provider ? { provider: item.provider } : {}),
   };
 }
 
@@ -324,6 +325,8 @@ export default function App() {
   const [chosenProvider, setChosenProvider] = useState<ProviderId>("oxen");
   const [providerModels, setProviderModels] = useState<VideoRouterControls[]>([]);
   const [providerQuote, setProviderQuote] = useState<ProviderQuote | null>(null);
+  /** Why the provider could not price the current settings. Generate waits for a price. */
+  const [providerQuoteError, setProviderQuoteError] = useState<string | null>(null);
   const [prompt, setPrompt] = useState("");
   const [shots, setShots] = useState<{ prompt: string; duration: string }[]>([]);
   const [documents, setDocuments] = useState<{ file: File; name: string }[]>([]);
@@ -1850,14 +1853,20 @@ export default function App() {
 
   useEffect(() => {
     setProviderQuote(null);
+    setProviderQuoteError(null);
     if (!quoteKey || activeProvider === "oxen") return;
     const controller = new AbortController();
     const handle = window.setTimeout(() => {
       api
         .providerQuote(activeProvider, JSON.parse(quoteKey) as Record<string, unknown>, controller.signal)
-        .then((data) => setProviderQuote(data.quote))
-        .catch(() => {
-          /* no price shown; Generate still works */
+        .then((data) => {
+          setProviderQuote(data.quote);
+          if (!data.quote) setProviderQuoteError("no price came back");
+        })
+        .catch((err: unknown) => {
+          if (controller.signal.aborted) return;
+          // No price, so Generate stays off: a job is never sent without its quote.
+          setProviderQuoteError(err instanceof Error && err.message ? err.message : "the price check failed");
         });
     }, 450);
     return () => {
@@ -2060,7 +2069,11 @@ export default function App() {
   const taskForModel =
     controls?.referenceTask?.includes(referenceTask) ? referenceTask : undefined;
   const shotReady = shots.some((shot) => shot.prompt.trim());
-  const canGenerate = Boolean(
+  // A provider that quotes never gets a job without its price: Generate waits for the quote.
+  const quoteRequired =
+    activeProvider !== "oxen" &&
+    (providers.find((entry) => entry.id === activeProvider)?.quotes ?? true);
+  const composerReady = Boolean(
     user?.hasOxenKey &&
       mode &&
       model &&
@@ -2072,6 +2085,7 @@ export default function App() {
           (!referenceTaskNeedsVideo(taskForModel) || videoCount > 0) &&
           (!slotRequired(controls, "audio", mode) || audioCount > 0)),
   );
+  const canGenerate = composerReady && (!quoteRequired || mode === "chat" || providerQuote != null);
   const unattachedMention =
     mode && mode !== "chat" && controls?.mentions
       ? (missingMention(prompt, staged) ??
@@ -2081,7 +2095,9 @@ export default function App() {
       : null;
   const generateBlock = unattachedMention
     ? `The prompt mentions ${unattachedMention}, which isn’t attached. Attach it in the references or take it out of the prompt.`
-    : null;
+    : composerReady && quoteRequired && mode !== "chat" && providerQuoteError
+      ? `${providerDisplayLabel(activeProvider)} could not price this job (${providerQuoteError.replace(/\.$/, "")}), so nothing will be sent. Change a setting or try again in a moment.`
+      : null;
 
   async function onSavePrompt(name: string, body: string) {
     try {
@@ -4112,12 +4128,14 @@ export default function App() {
         payload.base_prompt = prompt.trim();
       }
 
-      const { generations: created } = await api.generate(payload);
+      const { generations: created, warning } = await api.generate(payload);
       setKeepCanvasClear(false);
       setPeekId(null);
       setGenerations((prev) => mergeGenerations(prev, created));
       for (const item of created) startedHere.current.add(item.id);
       setSelectedId(created[0]?.id ?? null);
+      // Fewer jobs were created than the count asked for; say so, the quote covered all of them.
+      if (warning) setError(warning);
       if (projectRun) {
         setJobsNotice(null);
         recordProjectRun(projectRun.id, currentDraft);

@@ -128,14 +128,17 @@ Settings → Providers, encrypted with `ENCRYPTION_KEY` like the Oxen key. A sel
    references fails early, with a plain message, when the Studio has no public address (local dev).
 
 VideoRouter outputs are archived to R2 like Oxen results. The price shown before sending is VideoRouter's
-quote; what it actually charged is stored per job (`actual_cost_usd`) and used by Project Spend.
-API tokens run Oxen jobs only.
+quote, and a job is never sent without one. The quote is an estimate, not a ceiling: what VideoRouter
+actually charged is stored per job (`actual_cost_usd`), shown next to the quote when they differ, and
+used by Project Spend. API tokens run Oxen jobs only.
 
 ### Writing a provider adapter
 
 A provider is one file in `worker/providers/` implementing the `Provider` interface in
 `worker/providers/types.ts`: `listModels`, `quote`, `enqueue`, `poll`, `download`, and optionally
-`cancel` and `balance`. Keep the request and response mappers pure and exported so they can be tested
+`cancel` and `balance`. Set `quotes: true` when `quote` prices a job; Studio then refuses to send a job it
+could not price. When `enqueue` sends several jobs and a later one fails, throw `ProviderPartialEnqueue`
+with the ones created so Studio records them and tells the person. Keep the request and response mappers pure and exported so they can be tested
 (see `videorouter.ts` and `test/videorouter.test.ts`). Then add the id to `PROVIDER_IDS` and a label to
 `PROVIDER_LABELS` in `types.ts`, and register the adapter in `worker/providers/index.ts`. The generate,
 poll, archive, cancel, and delete paths read the provider from the row and need no change. The remote

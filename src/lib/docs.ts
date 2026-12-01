@@ -60,8 +60,10 @@ export const DOC_ARTICLES: DocArticle[] = [
       {
         type: "ul",
         items: [
-          "Generate shows VideoRouter’s own quote, for example $0.99. When a job could cost more, it shows both: $0.99, up to $1.55.",
-          "Allow pricier fallback hosts is off by default. Off, a job runs only on the host it was priced for, so the quote is the price. On, VideoRouter may use another host and Generate shows the most it could cost.",
+          "Generate shows VideoRouter’s own quote, for example about $0.99, or about $0.99, up to about $1.55 when another host may run it. The quote is an estimate: the real charge is recorded after the job, and the job shows both when they differ, for example Quoted $0.013 · Charged $0.019.",
+          "A VideoRouter job is never sent without a quote. While the price is loading Generate waits, and if VideoRouter cannot price the job, Generate says so and nothing is sent.",
+          "Allow pricier fallback hosts is off by default. Off, a job runs only on the host it was priced for. On, VideoRouter may use another host and Generate also shows the likely top price.",
+          "If VideoRouter takes only some of a 2× to 4× run, Studio says how many were made; only those run and are charged.",
           "A line under Generate says when VideoRouter may adjust or ignore a setting, or cannot confirm it.",
           "A count above 1× sends that many separate jobs. The price shown covers all of them.",
           "References go to VideoRouter as signed Studio links. A local install without a public address cannot send references.",

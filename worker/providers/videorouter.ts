@@ -1,6 +1,7 @@
 import {
   PROVIDER_LABELS,
   ProviderApiError,
+  ProviderPartialEnqueue,
   type DownloadedResult,
   type Provider,
   type ProviderEnqueued,
@@ -266,19 +267,31 @@ export function studioStatus(status: unknown): string {
   }
 }
 
-function hostFrom(record: Record<string, unknown>): string | null {
-  for (const value of [record.host, record.provider, record.routed_to]) {
-    if (typeof value === "string" && value.trim()) return value.trim();
-    if (value && typeof value === "object") {
-      const nested = (value as { host?: unknown; name?: unknown }).host ?? (value as { name?: unknown }).name;
-      if (typeof nested === "string" && nested.trim()) return nested.trim();
-    }
+/**
+ * The host that runs a job. VideoRouter's create and poll bodies are only
+ * `{ id, status, data, error, cost_usd }`, with no host field; the host is the job id's prefix before
+ * the first colon ("toapis:tsk_vid_01…" → "toapis"). Without one, a host-prefixed model id
+ * ("atlascloud/seedance-2.0") names it. A bare routed model name names none.
+ */
+export function videoRouterHost(jobId: unknown, model?: unknown): string | null {
+  if (typeof jobId === "string") {
+    const colon = jobId.indexOf(":");
+    const prefix = colon > 0 ? jobId.slice(0, colon).trim() : "";
+    if (prefix) return prefix;
+  }
+  if (typeof model === "string") {
+    const slash = model.indexOf("/");
+    const prefix = slash > 0 ? model.slice(0, slash).trim() : "";
+    if (prefix) return prefix;
   }
   return null;
 }
 
-/** GET /videos/{id} → a provider poll. A failed job was refunded, so its cost is 0. */
-export function pollFromVideo(data: unknown): ProviderPoll {
+/**
+ * GET /videos/{id} → a provider poll. A failed job was refunded, so its cost is 0. `jobId` is the
+ * id Studio asked about, used for the host when the body has no id.
+ */
+export function pollFromVideo(data: unknown, jobId?: string): ProviderPoll {
   const record = (data && typeof data === "object" ? data : {}) as Record<string, unknown>;
   const status = studioStatus(record.status);
   const outputs = Array.isArray(record.data) ? record.data : [];
@@ -293,7 +306,7 @@ export function pollFromVideo(data: unknown): ProviderPoll {
     resultUrl,
     costUsd: costUsd != null && costUsd >= 0 ? costUsd : null,
     error,
-    host: hostFrom(record),
+    host: videoRouterHost(typeof record.id === "string" && record.id ? record.id : jobId),
     raw: record,
   };
 }
@@ -358,8 +371,9 @@ export async function listVideoRouterModels(key: string): Promise<VideoRouterMod
 
 /**
  * Sends `job.count` separate jobs, each with its own Idempotency-Key. When a later job fails after
- * earlier ones were created (and charged), the created ones are returned so Studio records them;
- * only a run where nothing was created throws.
+ * earlier ones were created (and charged), it stops and throws ProviderPartialEnqueue with the
+ * created ones, so Studio records them and says how many of the wanted jobs were made. A run where
+ * nothing was created throws the error itself.
  */
 export async function enqueueVideoRouterJobs(
   key: string,
@@ -379,11 +393,13 @@ export async function enqueueVideoRouterJobs(
       })) as Record<string, unknown>;
       const id = typeof data.id === "string" ? data.id : "";
       if (!id) throw new VideoRouterError("VideoRouter returned no job id", 502);
-      created.push({ jobId: id, status: studioStatus(data.status) });
+      created.push({ jobId: id, status: studioStatus(data.status), host: videoRouterHost(id, job.model) });
     } catch (err) {
       if (created.length === 0) throw err;
       console.error("videorouter partial enqueue", err instanceof Error ? err.name : "unknown");
-      break;
+      // Only VideoRouter's own words about the request are shown; anything else stays generic.
+      const reason = err instanceof ProviderApiError ? err.message : "VideoRouter did not answer";
+      throw new ProviderPartialEnqueue(created, count, reason);
     }
   }
   return created;
@@ -415,6 +431,7 @@ export const videoRouterProvider: Provider = {
   label: PROVIDER_LABELS.videorouter,
   kinds: ["video"],
   canCancel: false,
+  quotes: true,
   maxCount: VIDEOROUTER_MAX_COUNT,
   billingUrl: VIDEOROUTER_BILLING_URL,
   listModels: async (key) => (await listVideoRouterModels(key)).map(controlsFromVideoRouterModel),
@@ -428,7 +445,8 @@ export const videoRouterProvider: Provider = {
   enqueue: (key, job, settings) => enqueueVideoRouterJobs(key, job as ProviderJob, settings),
   // A 5xx (including an unknown id, which returned 500 in testing) throws, and the poll path
   // counts it like an Oxen poll failure instead of failing the job.
-  poll: async (key, jobId) => pollFromVideo(await videoRouterFetch(key, `/videos/${encodeURIComponent(jobId)}`)),
+  poll: async (key, jobId) =>
+    pollFromVideo(await videoRouterFetch(key, `/videos/${encodeURIComponent(jobId)}`), jobId),
   balance: async (key) => balanceFromResponse(await videoRouterFetch(key, "/balance")),
   download: (_key, url) => downloadVideoRouterResult(url),
 };

@@ -265,6 +265,8 @@ export type CollectionAsset = {
   galleryName: string;
   /** How many of the collection's galleries hold it. */
   galleryCount: number;
+  /** Set when a provider other than Oxen made the file. */
+  provider?: string | null;
 };
 
 export type CollectionAssetsPage = {
@@ -284,6 +286,8 @@ export type GalleryItem = {
   thumbUrl?: string | null;
   role?: string | null;
   label?: string | null;
+  /** Set when a provider other than Oxen made the file. */
+  provider?: string | null;
 };
 
 export type Gallery = {
@@ -676,7 +680,10 @@ export const api = {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(await withLiveMediaRefs(body, renewMediaLinks)),
-    }).then((r) => parseJson<{ generations: Generation[] }>(r)),
+    }).then((r) =>
+      // `warning`: fewer jobs were created than asked for (a provider without `n`); the rest were not sent.
+      parseJson<{ generations: Generation[]; warning?: string }>(r),
+    ),
   chat: (body: { model: string; messages: unknown[] }) =>
     fetch("/api/chat", {
       method: "POST",
