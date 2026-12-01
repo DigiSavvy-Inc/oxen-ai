@@ -36,11 +36,42 @@ export const DOC_ARTICLES: DocArticle[] = [
     blocks: [
       {
         type: "p",
-        text: "Open Settings from your avatar, then API key. Paste the key from your Oxen account. It is saved encrypted on the server and is not shown again.",
+        text: "Open Settings from your avatar, then Providers. Paste the key from your Oxen account. It is saved encrypted on the server and is not shown again.",
       },
       {
         type: "p",
         text: "Generate stays unavailable until a key is saved. Replacing the key is the same paste. Removing it stops new generations for this account.",
+      },
+    ],
+  },
+  {
+    id: "providers",
+    title: "Video providers: VideoRouter",
+    category: "Generate",
+    blocks: [
+      {
+        type: "p",
+        text: "Oxen runs every job by default. Video jobs can also go to VideoRouter. Save your own VideoRouter key in Settings, then Providers. It is encrypted on the server like the Oxen key and is not shown again. Each person uses their own key and balance.",
+      },
+      {
+        type: "p",
+        text: "With both keys saved, a video mode shows a Provider switch in the composer. Switching clears the model, because models belong to a provider, and puts the count back to 1×. Image, audio, and chat stay on Oxen.",
+      },
+      {
+        type: "ul",
+        items: [
+          "Generate shows VideoRouter’s own quote, for example about $0.99, or about $0.99, up to about $1.55 when another host may run it. The quote is an estimate: the real charge is recorded after the job, and the job shows both when they differ, for example Quoted $0.013 · Charged $0.019.",
+          "A VideoRouter job is never sent without a quote. While the price is loading Generate waits, and if VideoRouter cannot price the job, Generate says so and nothing is sent.",
+          "Allow pricier fallback hosts is off by default. Off, a job runs only on the host it was priced for. On, VideoRouter may use another host and Generate also shows the likely top price.",
+          "If VideoRouter takes only some of a 2× to 4× run, Studio says how many were made; only those run and are charged.",
+          "A line under Generate says when VideoRouter may adjust or ignore a setting, or cannot confirm it.",
+          "A count above 1× sends that many separate jobs. The price shown covers all of them.",
+          "References go to VideoRouter as signed Studio links. A local install without a public address cannot send references.",
+          "VideoRouter jobs cannot be cancelled. Remove from Studio still takes one out of your library.",
+          "Finished videos are copied into Studio like any other result. VideoRouter keeps its own copy for 30 days.",
+          "Jobs, History, and Project Spend name the provider and the host that ran a job, and show what it actually cost once VideoRouter reports it. A failed job is refunded and costs nothing.",
+          "Buy Credits shows the VideoRouter balance while VideoRouter is selected.",
+        ],
       },
     ],
   },
@@ -265,6 +296,10 @@ export const DOC_ARTICLES: DocArticle[] = [
       {
         type: "p",
         text: "The figures are Studio’s estimates at the time of each run, the cost the generate button showed, not Oxen’s bill. Failed and cancelled runs are one separate line and stay out of the totals; a batch where some outputs finished counts in full. Runs from before Studio recorded costs show as jobs with no cost recorded, along with the date costs start.",
+      },
+      {
+        type: "p",
+        text: "A provider that reports what it charged, such as VideoRouter, replaces the estimate with that real charge once every output of the job has reported it, and the note under the totals says how many jobs that covers. When a project has runs on more than one provider, a line splits the total by provider.",
       },
     ],
   },

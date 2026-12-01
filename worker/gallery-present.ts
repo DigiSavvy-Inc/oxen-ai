@@ -3,6 +3,7 @@ import { itemsForGalleries, listGalleries } from "./galleries";
 import { DEFAULT_HISTORY_PAGE_SIZE } from "./history-page-size";
 import { displayStoredMediaUrl } from "./media";
 import { ensureDefaultProfile } from "./profiles";
+import { acceptProviderId } from "./providers/types";
 import type { Env } from "./types";
 
 export type GalleryPreviewJson = {
@@ -72,6 +73,42 @@ export async function thumbKeyByResult(
   return map;
 }
 
+/**
+ * Which provider made each file, for files a provider other than Oxen made. Oxen files and dropped
+ * files are left out. Empty while migration 0035 is not applied (every row is then Oxen's).
+ */
+export async function providerByResult(
+  db: D1Database,
+  userId: string,
+  keys: string[],
+): Promise<Map<string, string>> {
+  const map = new Map<string, string>();
+  const unique = [...new Set(keys.filter(Boolean))];
+  for (let offset = 0; offset < unique.length; offset += THUMB_CHUNK) {
+    const chunk = unique.slice(offset, offset + THUMB_CHUNK);
+    try {
+      const placeholders = chunk.map(() => "?").join(", ");
+      const { results } = await db
+        .prepare(
+          `SELECT result_key, provider FROM generations
+           WHERE user_id = ? AND result_key IN (${placeholders}) AND provider != 'oxen'`,
+        )
+        .bind(userId, ...chunk)
+        .all<{ result_key: string; provider: string }>();
+      for (const row of results ?? []) {
+        const id = acceptProviderId(row.provider);
+        if (row.result_key && id && id !== "oxen") map.set(row.result_key, id);
+      }
+    } catch (err) {
+      // Before migration 0035 there is no provider column, and every file is Oxen's.
+      const message = err instanceof Error ? err.message : String(err);
+      if (!/no such (table|column)/i.test(message)) throw err;
+      return map;
+    }
+  }
+  return map;
+}
+
 export async function previewFor(
   env: Env,
   item: Pick<StoredGalleryItem, "kind" | "name" | "key">,
@@ -95,20 +132,21 @@ export async function presentGallery(
   handle: string;
   takeCount: number;
   updatedAt: number;
-  items: Array<StoredGalleryItem & { url: string; thumbUrl: string | null }>;
+  items: Array<StoredGalleryItem & { url: string; thumbUrl: string | null; provider?: string }>;
 }> {
-  const thumbs = await thumbKeyByResult(
-    env.DB,
-    userId,
-    gallery.items.map((item) => item.key),
-  );
+  const keys = gallery.items.map((item) => item.key);
+  const thumbs = await thumbKeyByResult(env.DB, userId, keys);
+  // So the Delete menu for a file another provider made never mentions Oxen.
+  const providers = await providerByResult(env.DB, userId, keys);
   const items = await Promise.all(
     gallery.items.map(async (item) => {
       const preview = await previewFor(env, item, thumbs);
+      const provider = providers.get(item.key);
       return {
         ...item,
         url: (await displayStoredMediaUrl(env, item.key, null)) ?? "",
         thumbUrl: preview.thumbUrl,
+        ...(provider ? { provider } : {}),
       };
     }),
   );

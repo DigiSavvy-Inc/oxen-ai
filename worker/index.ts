@@ -87,16 +87,10 @@ import {
 import {
   buildEnqueuePayload,
   completeChat,
-  downloadOxenResult,
   draftMetaFromParams,
-  enqueueGeneration,
   extractDraftMeta,
-  extractOxenErrorMessage,
-  extractOxenTiming,
-  extractResultUrl,
   favoriteModel,
   filterModelsForMode,
-  getGeneration,
   getModel,
   mergeDraftIntoParams,
   normalizeMultiPrompt,
@@ -210,7 +204,7 @@ import {
   updateStyle,
 } from "./projects";
 import { acceptComposerDefaults, acceptComposerDraft } from "./project-draft";
-import { parseJobParams } from "./job-record";
+import { hostFromParams, mergeStudioHost, parseJobParams } from "./job-record";
 import { acceptBasePrompt, acceptJobCost, acceptJobRefs, listProjectJobs, loadProjectSpend } from "./project-jobs";
 import { acceptAppliedLooks, acceptLookGroup, acceptLookIds, looksFromParams } from "./looks";
 import {
@@ -267,6 +261,36 @@ import { GENERATION_MODES } from "./model-modes";
 import { flux3VideoModel } from "./flux-video";
 import { seedAudioModel } from "./seed-audio";
 import type { Env, GenerationMode, SessionUser, UserRow } from "./types";
+import {
+  acceptProviderId,
+  acceptProviderSettings,
+  getProvider,
+  partialEnqueueMessage,
+  ProviderApiError,
+  ProviderPartialEnqueue,
+  rowProviderId,
+  type Provider,
+  type ProviderEnqueued,
+  type ProviderId,
+  type ProviderQuote,
+} from "./providers";
+import {
+  clearProviderKey,
+  isMissingProviderSchema,
+  listUserProviders,
+  providerKeyResolver,
+  readProviderKey,
+  readProviderSettings,
+  saveProviderKey,
+  saveProviderSettings,
+} from "./providers/keys";
+import {
+  providerJobFromBody,
+  providerJobRecord,
+  providerJobRefCount,
+  type ProviderRequestBody,
+} from "./providers/job";
+import { multiplyQuote, VIDEOROUTER_KEY_PREFIX } from "./providers/videorouter";
 import { libraryCountSql, libraryListSql, parseLibraryPage, userTagsSql } from "./library-page";
 import { getStudioSettings, saveStudioSettings } from "./user-settings";
 import { reserveUploadBytes } from "./upload-quota";
@@ -318,6 +342,9 @@ app.onError((err, c) => {
   }
   if (err instanceof OxenApiError) {
     return c.json({ error: err.message || "Oxen request failed" }, 502);
+  }
+  if (err instanceof ProviderApiError) {
+    return c.json({ error: err.message || "Provider request failed" }, 502);
   }
   // Internal errors (D1, R2, GitHub) can carry schema or infrastructure detail. Log it
   // with a short reference and give the browser only the reference.
@@ -466,6 +493,20 @@ async function requireOxenKey(user: UserRow, env: Env): Promise<string> {
       message: unreadable
         ? "Your saved Oxen API key can't be read. Re-enter it in Settings."
         : "Add your Oxen API key in Settings before generating",
+    });
+  }
+  return key;
+}
+
+/** The caller's key for a provider other than Oxen, or a 400 that says to add it in Settings. */
+async function requireProviderKey(env: Env, user: UserRow, providerId: ProviderId): Promise<string> {
+  const provider = getProvider(providerId);
+  const { key, unreadable } = await readProviderKey(env.DB, user, providerId, env.ENCRYPTION_KEY);
+  if (!key) {
+    throw new HTTPException(400, {
+      message: unreadable
+        ? `Your saved ${provider.label} API key can't be read. Re-enter it in Settings.`
+        : `Add your ${provider.label} API key in Settings first`,
     });
   }
   return key;
@@ -759,7 +800,11 @@ function catalogForMode(all: OxenModel[], mode: GenerationMode | null): OxenMode
 type GenerationRow = {
   id: string;
   user_id?: string;
+  /** The remote job id for every provider, not only Oxen (see migrations/0035_providers.sql). */
   oxen_generation_id: string;
+  /** Missing before migration 0035; read through rowProviderId, which treats that as Oxen. */
+  provider?: string | null;
+  actual_cost_usd?: number | null;
   mode: string;
   model: string;
   prompt: string | null;
@@ -802,11 +847,17 @@ function toGenerationJson(
     thumbUrl?: string | null;
     lastFrameUrl?: string | null;
     resultKey?: string | null;
+    actualCostUsd?: number | null;
   },
 ) {
   return {
     id: row.id,
     oxenGenerationId: row.oxen_generation_id,
+    provider: rowProviderId(row),
+    /** The host a routing provider ran the job on, when it reported one. */
+    providerHost: hostFromParams(row.params_json),
+    actualCostUsd:
+      extras?.actualCostUsd !== undefined ? extras.actualCostUsd : (row.actual_cost_usd ?? null),
     mode: row.mode,
     model: row.model,
     prompt: row.prompt,
@@ -959,7 +1010,7 @@ const LIBRARY_ARCHIVE_LIMIT = 1;
 async function archiveMissingLibraryResults(
   env: Env,
   userId: string,
-  apiKey: string,
+  keyFor: ProviderKeyFor,
 ): Promise<void> {
   const rows = await env.DB.prepare(
     `SELECT * FROM generations
@@ -971,20 +1022,25 @@ async function archiveMissingLibraryResults(
     .bind(userId, LIBRARY_ARCHIVE_LIMIT)
     .all<GenerationRow>();
   for (const row of rows.results ?? []) {
-    await syncGenerationRow(env, userId, apiKey, row, {
+    await syncGenerationRow(env, userId, keyFor, row, {
       persistMissing: true,
       pollActive: false,
     });
   }
 }
 
-async function persistOxenResult(
+/** Looks up the caller's key for a provider; null when there is none. */
+type ProviderKeyFor = (providerId: ProviderId) => Promise<string | null>;
+
+/** Downloads a finished result from its provider and archives it (and a thumbnail) in R2. */
+async function persistProviderResult(
   env: Env,
   userId: string,
+  provider: Provider,
   apiKey: string,
   resultUrl: string,
 ): Promise<{ resultKey: string; thumbKey: string | null; oxenUrl: string }> {
-  const { bytes, contentType } = await downloadOxenResult(apiKey, resultUrl);
+  const { bytes, contentType } = await provider.download(apiKey, resultUrl);
   const { key } = await putMediaObject(env.MEDIA, bytes, contentType, `u/${userId}/results`);
   let thumbKey: string | null = null;
   const thumb = await createImageThumbnail(env.IMAGES, bytes, contentType);
@@ -1010,8 +1066,28 @@ async function writeGenerationRow(
     thumbKey: string | null;
     errorMessage: string | null;
     updatedAt: number;
+    /** Set only for providers that report a real charge. Oxen rows never write this column. */
+    actualCostUsd?: number | null;
   },
 ) {
+  if (row.actualCostUsd != null) {
+    // Only non-Oxen rows get here, and those exist only once migration 0035 is applied.
+    await env.DB.prepare(
+      `UPDATE generations SET status = ?, result_url = ?, result_key = ?, thumb_key = ?, error_message = ?, actual_cost_usd = ?, updated_at = ? WHERE id = ?`,
+    )
+      .bind(
+        row.status,
+        row.resultUrl,
+        row.resultKey,
+        row.thumbKey,
+        row.errorMessage,
+        row.actualCostUsd,
+        row.updatedAt,
+        row.id,
+      )
+      .run();
+    return;
+  }
   try {
     await env.DB.prepare(
       `UPDATE generations SET status = ?, result_url = ?, result_key = ?, thumb_key = ?, error_message = ?, updated_at = ? WHERE id = ?`,
@@ -1040,7 +1116,7 @@ async function writeGenerationRow(
 async function syncGenerationRow(
   env: Env,
   userId: string,
-  apiKey: string | null,
+  keyFor: ProviderKeyFor,
   row: GenerationRow,
   options: {
     persistMissing: boolean;
@@ -1049,36 +1125,47 @@ async function syncGenerationRow(
     tags?: string[];
   },
 ) {
+  const provider = getProvider(rowProviderId(row));
   let status = row.status;
   let resultUrl = row.result_url;
   let resultKey = row.result_key ?? null;
   let thumbKey = row.thumb_key ?? null;
   let errorMessage = row.error_message;
   let updatedAt = row.updated_at;
+  let actualCostUsd = row.actual_cost_usd ?? null;
+  let costChanged = false;
   let dirty = false;
   let remotePayload: Record<string, unknown> | null = null;
+  let remoteHost: string | null = null;
   let enqueuedAt: number | null = null;
   let startedAt: number | null = null;
   let etaSeconds: number | null = null;
   let progress: number | null = null;
 
-  if (apiKey && shouldPollOxen(status, resultUrl, resultKey, options.pollActive)) {
+  const needsPoll = shouldPollOxen(status, resultUrl, resultKey, options.pollActive);
+  // The key is read only when this row may call its provider (a poll, or archiving a result).
+  const apiKey = needsPoll || options.persistMissing ? await keyFor(provider.id) : null;
+
+  if (apiKey && needsPoll) {
     try {
-      const remote = await getGeneration(apiKey, row.oxen_generation_id);
-      remotePayload = remote;
+      const remote = await provider.poll(apiKey, row.oxen_generation_id);
+      remotePayload = remote.raw ?? null;
+      remoteHost = remote.host ?? null;
       resetPollFailures(row.id);
-      status = String(remote.status ?? status);
-      resultUrl = extractResultUrl(remote) ?? resultUrl;
-      const timing = extractOxenTiming(remote);
-      enqueuedAt = timing.enqueuedAt;
-      startedAt = timing.startedAt;
-      etaSeconds = timing.etaSeconds;
-      progress = timing.progress;
-      const remoteError = extractOxenErrorMessage(remote);
+      status = remote.status || status;
+      resultUrl = remote.resultUrl ?? resultUrl;
+      enqueuedAt = remote.enqueuedAt ?? null;
+      startedAt = remote.startedAt ?? null;
+      etaSeconds = remote.etaSeconds ?? null;
+      progress = remote.progress ?? null;
+      if (remote.costUsd != null && remote.costUsd !== actualCostUsd) {
+        actualCostUsd = remote.costUsd;
+        costChanged = true;
+      }
       if (status === "failed") {
-        errorMessage = remoteError ?? errorMessage ?? "Oxen generation failed";
+        errorMessage = remote.error ?? errorMessage ?? `${provider.label} generation failed`;
       } else {
-        errorMessage = remoteError;
+        errorMessage = remote.error;
       }
       dirty = true;
     } catch (err) {
@@ -1093,7 +1180,7 @@ async function syncGenerationRow(
 
   if (apiKey && options.persistMissing && status === "succeeded" && resultUrl && !resultKey) {
     try {
-      const persisted = await persistOxenResult(env, userId, apiKey, resultUrl);
+      const persisted = await persistProviderResult(env, userId, provider, apiKey, resultUrl);
       resultKey = persisted.resultKey;
       thumbKey = persisted.thumbKey ?? thumbKey;
       resultUrl = persisted.oxenUrl;
@@ -1113,6 +1200,7 @@ async function syncGenerationRow(
       thumbKey,
       errorMessage,
       updatedAt,
+      actualCostUsd: provider.id !== "oxen" && costChanged ? actualCostUsd : undefined,
     });
     await notifyGenerationComplete(env, userId, row.status, {
       id: row.id,
@@ -1123,7 +1211,17 @@ async function syncGenerationRow(
     });
   }
 
-  if (remotePayload) {
+  // The host a routing provider ran the job on, recorded once with the run's bookkeeping.
+  if (remoteHost) {
+    const merged = mergeStudioHost(row.params_json, remoteHost);
+    if (merged) {
+      row.params_json = merged;
+      await env.DB.prepare(`UPDATE generations SET params_json = ? WHERE id = ?`).bind(merged, row.id).run();
+    }
+  }
+
+  // Draft renders are an Oxen feature; other providers' responses are never read for them.
+  if (remotePayload && provider.id === "oxen") {
     const found = extractDraftMeta(remotePayload);
     if (found) {
       const merged = mergeDraftIntoParams(row.params_json, found);
@@ -1155,6 +1253,7 @@ async function syncGenerationRow(
     thumbUrl,
     lastFrameUrl,
     resultKey,
+    actualCostUsd,
   });
 }
 
@@ -1712,6 +1811,7 @@ app.post("/api/galleries/files/delete", async (c) => {
   }
   const result = await deleteGalleryFiles(c.env, user.id, keys, {
     apiKey: await getOxenKey(user, c.env.ENCRYPTION_KEY),
+    keyFor: providerKeyResolver(c.env.DB, user, c.env.ENCRYPTION_KEY),
     fromOxen: parseFromOxenFlag(body.fromOxen),
   });
   return c.json({ ok: true, ...result });
@@ -2501,10 +2601,290 @@ app.get("/api/media/*", async (c) => {
   return new Response(object.body, { headers });
 });
 
+type StudioContext = Context<{ Bindings: Env; Variables: Variables }>;
+
+function requireProvider(raw: string): Provider {
+  const id = acceptProviderId(raw);
+  if (!id) throw new HTTPException(404, { message: "Unknown provider" });
+  return getProvider(id);
+}
+
+/** Why a job with references cannot go to a provider from a Studio with no public address. */
+function noPublicReferencesMessage(label: string): string {
+  return `${label} has to download reference files from a public address, and this copy of Studio is running on your own machine. Remove the references to test here, or use the live Studio.`;
+}
+
+/** A reference link a quote can price. Non-https links (data URIs, local dev) stand in as a placeholder. */
+function quoteReference(c: StudioContext, url: string): string {
+  return url.startsWith("https://") ? url : `${publicOrigin(c).replace(/^http:/, "https:")}/api/media/quote-reference`;
+}
+
+app.get("/api/providers", async (c) => {
+  const user = await requireSessionUser(c);
+  return c.json({ providers: await listUserProviders(c.env.DB, user, c.env.ENCRYPTION_KEY) });
+});
+
+app.put("/api/providers/:id/key", async (c) => {
+  const user = await requireSessionUser(c);
+  const provider = requireProvider(c.req.param("id"));
+  const body = await c.req.json<{ apiKey?: unknown }>().catch(() => ({ apiKey: null }));
+  const apiKey = typeof body.apiKey === "string" ? body.apiKey.trim() : "";
+  if (!apiKey) throw new HTTPException(400, { message: "apiKey is required" });
+  if (provider.id === "videorouter" && !apiKey.startsWith(VIDEOROUTER_KEY_PREFIX)) {
+    throw new HTTPException(400, { message: `A VideoRouter key starts with ${VIDEOROUTER_KEY_PREFIX}` });
+  }
+  if (!c.env.ENCRYPTION_KEY) {
+    throw new HTTPException(500, { message: "ENCRYPTION_KEY is not configured" });
+  }
+  try {
+    await saveProviderKey(c.env.DB, user.id, provider.id, apiKey, c.env.ENCRYPTION_KEY);
+  } catch (err) {
+    if (err instanceof OxenKeySealError) throw new HTTPException(400, { message: err.message });
+    if (isMissingProviderSchema(err)) {
+      throw new HTTPException(503, { message: `${provider.label} keys need the latest database update. Try again shortly.` });
+    }
+    throw err;
+  }
+  return c.json({ ok: true, hasKey: true });
+});
+
+app.delete("/api/providers/:id/key", async (c) => {
+  const user = await requireSessionUser(c);
+  const provider = requireProvider(c.req.param("id"));
+  await clearProviderKey(c.env.DB, user.id, provider.id);
+  return c.json({ ok: true, hasKey: false });
+});
+
+app.put("/api/providers/:id/settings", async (c) => {
+  const user = await requireSessionUser(c);
+  const provider = requireProvider(c.req.param("id"));
+  const body = await c.req.json<unknown>().catch(() => null);
+  const settings = acceptProviderSettings(body);
+  if (!(await saveProviderSettings(c.env.DB, user.id, provider.id, settings))) {
+    throw new HTTPException(400, { message: `Save a ${provider.label} key first` });
+  }
+  return c.json({ ok: true, settings });
+});
+
+app.get("/api/providers/:id/balance", async (c) => {
+  const user = await requireSessionUser(c);
+  const provider = requireProvider(c.req.param("id"));
+  const apiKey =
+    provider.id === "oxen" ? await requireOxenKey(user, c.env) : await requireProviderKey(c.env, user, provider.id);
+  const remaining = provider.balance ? await provider.balance(apiKey) : null;
+  const billingUrl =
+    provider.id === "oxen" ? c.env.OXEN_BILLING_URL || OXEN_BILLING_URL : (provider.billingUrl ?? null);
+  return c.json({ provider: provider.id, remaining, currency: "USD", billingUrl });
+});
+
+app.get("/api/providers/:id/models", async (c) => {
+  const user = await requireSessionUser(c);
+  const provider = requireProvider(c.req.param("id"));
+  const apiKey =
+    provider.id === "oxen" ? await requireOxenKey(user, c.env) : await requireProviderKey(c.env, user, provider.id);
+  return c.json({ provider: provider.id, models: await provider.listModels(apiKey) });
+});
+
+// Free on VideoRouter. The browser asks while the composer changes (debounced); the price shown is
+// for the whole press, so it is multiplied by the count.
+app.post("/api/providers/:id/quote", async (c) => {
+  const user = await requireSessionUser(c);
+  const provider = requireProvider(c.req.param("id"));
+  if (provider.id === "oxen") return c.json({ quote: null });
+  const body = await c.req.json<ProviderRequestBody>().catch(() => null);
+  if (!body) throw new HTTPException(400, { message: "Send the composer settings to price" });
+  const parsed = providerJobFromBody(body, provider);
+  if (!parsed.ok) throw new HTTPException(400, { message: parsed.message });
+  const apiKey = await requireProviderKey(c.env, user, provider.id);
+  const settings = await readProviderSettings(c.env.DB, user.id, provider.id);
+  const job = parsed.job;
+  // Without a public address the provider cannot fetch references, and it refuses to price a
+  // localhost link. Say so plainly instead of passing its error along.
+  if (providerJobRefCount(job) > 0 && !c.env.PUBLIC_BASE_URL) {
+    throw new HTTPException(400, { message: noPublicReferencesMessage(provider.label) });
+  }
+  const priced = {
+    ...job,
+    count: 1,
+    startImageUrl: job.startImageUrl ? quoteReference(c, job.startImageUrl) : undefined,
+    endImageUrl: job.endImageUrl ? quoteReference(c, job.endImageUrl) : undefined,
+    images: job.images.map((url) => quoteReference(c, url)),
+    videos: job.videos.map((url) => quoteReference(c, url)),
+    audios: job.audios.map((url) => quoteReference(c, url)),
+  };
+  const quote = await provider.quote(apiKey, priced, settings);
+  return c.json({ quote: quote ? { ...multiplyQuote(quote, job.count), count: job.count } : null });
+});
+
+/**
+ * /api/generate for every provider but Oxen. References go out as signed Studio https links, the
+ * free quote is recorded with the rows, and a count above 1 is that many separate jobs in one batch.
+ */
+async function generateWithProvider(
+  c: StudioContext,
+  user: UserRow,
+  providerId: ProviderId,
+  body: ProviderRequestBody & {
+    looks?: unknown;
+    prompts?: unknown;
+    project_id?: unknown;
+    refs?: unknown;
+    estimated_cost?: unknown;
+    base_prompt?: unknown;
+  },
+) {
+  // API tokens run Oxen only; a token cannot spend another provider's balance.
+  if (c.get("apiToken")) throw new HTTPException(403, { message: TOKEN_SCOPE_DENIED });
+  const provider = getProvider(providerId);
+  const parsed = providerJobFromBody(body, provider);
+  if (!parsed.ok) throw new HTTPException(400, { message: parsed.message });
+  const { job, mode } = parsed;
+  const apiKey = await requireProviderKey(c.env, user, providerId);
+  const settings = await readProviderSettings(c.env.DB, user.id, providerId);
+
+  if (providerJobRefCount(job) > 0) {
+    if (!c.env.PUBLIC_BASE_URL) {
+      throw new HTTPException(400, {
+        message: noPublicReferencesMessage(provider.label),
+      });
+    }
+    const signing = {
+      publicBaseUrl: c.env.PUBLIC_BASE_URL,
+      secret: mediaSigningSecret(c.env),
+      userId: user.id,
+      // Only to copy an Oxen-hosted file into R2 first; the Oxen key never goes to the provider.
+      apiKey: (await getOxenKey(user, c.env.ENCRYPTION_KEY)) ?? undefined,
+      db: c.env.DB,
+    };
+    const asHttps = (urls: string[]) =>
+      resolveRefsForOxen(c.env.MEDIA, urls, c.env.IMAGES, urls.map(() => true), signing);
+    try {
+      const frames = await asHttps([job.startImageUrl, job.endImageUrl].filter((url): url is string => Boolean(url)));
+      if (job.startImageUrl) job.startImageUrl = frames[0];
+      if (job.endImageUrl) job.endImageUrl = frames[job.startImageUrl ? 1 : 0];
+      job.images = await asHttps(job.images);
+      job.videos = await asHttps(job.videos);
+      job.audios = await asHttps(job.audios);
+    } catch (err) {
+      if (err instanceof StudioMediaRefRejected) {
+        console.warn(`media reference refused: ${err.reason}`);
+        throw new HTTPException(400, { message: err.message });
+      }
+      if (err instanceof OxenMediaInlineError) throw new HTTPException(400, { message: err.message });
+      throw err;
+    }
+    const sent = [job.startImageUrl, job.endImageUrl, ...job.images, ...job.videos, ...job.audios].filter(Boolean);
+    if (sent.some((url) => !url?.startsWith("https://"))) {
+      throw new HTTPException(400, { message: `${provider.label} needs every reference as a Studio link. Attach the files again.` });
+    }
+  }
+
+  const projectId = typeof body.project_id === "string" && body.project_id.trim() ? body.project_id.trim() : null;
+  if (projectId && !(await ownsProject(c.env.DB, user.id, projectId))) {
+    throw new HTTPException(404, { message: "Project not found" });
+  }
+  if (projectId) await assertProjectInRequestProfile(c, user.id, projectId);
+
+  // The quote is free; it is recorded with the rows so the job shows what it could cost. A provider
+  // that quotes never gets a job it could not price: nothing is sent, so nothing is charged.
+  let quote: ProviderQuote | null = null;
+  let quoteError: unknown = null;
+  try {
+    quote = await provider.quote(apiKey, { ...job, count: 1 }, settings);
+  } catch (err) {
+    quoteError = err;
+    console.error("provider quote error", err instanceof Error ? err.name : "unknown");
+  }
+  if (provider.quotes && !quote) {
+    const why = quoteError instanceof ProviderApiError ? ` (${quoteError.message.replace(/\.$/, "")})` : "";
+    throw new HTTPException(502, {
+      message: `${provider.label} could not price this job${why}, so it was not sent. Try again in a moment.`,
+    });
+  }
+
+  let enqueued: ProviderEnqueued[];
+  let warning: string | null = null;
+  try {
+    enqueued = await provider.enqueue(apiKey, job, settings);
+  } catch (err) {
+    if (!(err instanceof ProviderPartialEnqueue)) throw err;
+    // Some jobs exist (and may be charged); record them, and say the rest were not sent.
+    enqueued = err.created;
+    warning = partialEnqueueMessage(provider.label, err.created.length, err.wanted, err.reason);
+  }
+  const now = Math.floor(Date.now() / 1000);
+  const batchId = crypto.randomUUID();
+  const profileId = await requestProfile(c, user);
+  const studioRecord: Record<string, unknown> = {};
+  const appliedLooks = acceptAppliedLooks(body.looks);
+  if (appliedLooks.length > 0) studioRecord.studio_looks = appliedLooks;
+  const appliedPrompts = acceptAppliedPrompts(body.prompts);
+  if (appliedPrompts.length > 0) studioRecord.studio_prompts = appliedPrompts;
+  const basePrompt = acceptBasePrompt(body.base_prompt);
+  if (basePrompt && basePrompt !== job.prompt) studioRecord.studio_prompt = basePrompt;
+  if (projectId) {
+    const refs = acceptJobRefs(user.id, body.refs);
+    if (refs.length > 0) studioRecord.studio_refs = refs;
+  }
+  // The estimate for the jobs actually created, as the composer would have shown it.
+  const total = quote ? multiplyQuote(quote, enqueued.length) : null;
+  const cost = total?.estimateUsd ?? acceptJobCost(body.estimated_cost);
+  if (cost != null) studioRecord.studio_cost = cost;
+  if (total) studioRecord.studio_cost_max = total.maxUsd;
+  const paramsJson = generationParamsForStorage({ ...providerJobRecord(job), ...studioRecord }, false);
+  const media = MODE_META[mode as Exclude<GenerationMode, "chat">].mediaType;
+
+  const saved = [];
+  for (const gen of enqueued) {
+    const id = crypto.randomUUID();
+    // `oxen_generation_id` is the remote job id for every provider (migrations/0035_providers.sql).
+    const host = gen.host?.trim() || null;
+    const rowParams = (host ? mergeStudioHost(paramsJson, host) : null) ?? paramsJson;
+    await c.env.DB.prepare(
+      `INSERT INTO generations
+        (id, user_id, oxen_generation_id, provider, mode, model, prompt, status, media_type, params_json, batch_id, project_id, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+      .bind(id, user.id, gen.jobId, provider.id, mode, job.model, job.prompt, gen.status, media, rowParams, batchId, projectId, now, now)
+      .run();
+    await stampGenerationProfile(c.env.DB, user.id, id, profileId);
+    saved.push({
+      id,
+      oxenGenerationId: gen.jobId,
+      provider: provider.id,
+      providerHost: hostFromParams(rowParams),
+      actualCostUsd: null as number | null,
+      mode,
+      model: job.model,
+      prompt: job.prompt,
+      status: gen.status,
+      mediaType: media,
+      resultUrl: null as string | null,
+      resultKey: null as string | null,
+      thumbUrl: null as string | null,
+      captureLastFrame: false,
+      lastFrameUrl: null as string | null,
+      errorMessage: null as string | null,
+      batchId,
+      projectId,
+      createdAt: now,
+      updatedAt: now,
+      enqueuedAt: now,
+      startedAt: null as number | null,
+      etaSeconds: null as number | null,
+      progress: null as number | null,
+      typicalSeconds: null as number | null,
+      tags: [] as string[],
+    });
+  }
+  return c.json({ generations: saved, quote: total, ...(warning ? { warning } : {}) });
+}
+
 app.post("/api/generate", async (c) => {
   const user = await requireUser(c);
-  const apiKey = await requireOxenKey(user, c.env);
   const body = await c.req.json<{
+    /** Which provider runs the job. Missing means Oxen. */
+    provider?: unknown;
     mode: GenerationMode;
     model: string;
     prompt?: string;
@@ -2563,6 +2943,15 @@ app.post("/api/generate", async (c) => {
     /** The composer prompt before the looks were placed ahead of it. Recorded only. */
     base_prompt?: unknown;
   }>();
+
+  const providerId = body.provider === undefined || body.provider === null ? "oxen" : acceptProviderId(body.provider);
+  if (!providerId) {
+    throw new HTTPException(400, { message: "Unknown provider" });
+  }
+  if (providerId !== "oxen") {
+    return generateWithProvider(c, user, providerId, body);
+  }
+  const apiKey = await requireOxenKey(user, c.env);
 
   const mode = body.mode;
   if (mode === "chat" || !(mode in MODE_META)) {
@@ -2973,9 +3362,9 @@ app.post("/api/generate", async (c) => {
     }
   }
 
-  let generations: Awaited<ReturnType<typeof enqueueGeneration>>;
+  let generations: Awaited<ReturnType<Provider["enqueue"]>>;
   try {
-    generations = await enqueueGeneration(apiKey, payload);
+    generations = await getProvider("oxen").enqueue(apiKey, payload, {});
   } catch (err) {
     // Nothing reached the queue, so the run does not count.
     if (apiToken && reservedCents > 0) await releaseSpend(c.env.DB, apiToken.id, reservedCents, spendDay);
@@ -3005,11 +3394,11 @@ app.post("/api/generate", async (c) => {
     const row = [
       id,
       user.id,
-      gen.generation_id,
+      gen.jobId,
       mode,
       body.model.trim(),
       storedPrompt,
-      gen.status || "queued",
+      gen.status,
       meta.mediaType,
       generationParamsForStorage(storedPayload, captureLastFrame),
       batchId,
@@ -3035,11 +3424,11 @@ app.post("/api/generate", async (c) => {
         .bind(
           id,
           user.id,
-          gen.generation_id,
+          gen.jobId,
           mode,
           body.model.trim(),
           storedPrompt,
-          gen.status || "queued",
+          gen.status,
           meta.mediaType,
           generationParamsForStorage(studioRecord, captureLastFrame),
           batchId,
@@ -3052,11 +3441,11 @@ app.post("/api/generate", async (c) => {
     await stampGenerationProfile(c.env.DB, user.id, id, profileId);
     saved.push({
       id,
-      oxenGenerationId: gen.generation_id,
+      oxenGenerationId: gen.jobId,
       mode,
       model: body.model.trim(),
       prompt: storedPrompt,
-      status: gen.status || "queued",
+      status: gen.status,
       mediaType: meta.mediaType,
       resultUrl: null as string | null,
       resultKey: null as string | null,
@@ -3138,7 +3527,7 @@ app.get("/api/generations", async (c) => {
   if (!scope) {
     throw new HTTPException(400, { message: "Invalid generation list scope" });
   }
-  const apiKey = await getOxenKey(user, c.env.ENCRYPTION_KEY);
+  const keyFor = providerKeyResolver(c.env.DB, user, c.env.ENCRYPTION_KEY);
   const profileId = await requestProfile(c, user);
   let pageMeta: { page: number; pageSize: number; total: number; tags: string[] } | null = null;
   let rows: { results?: GenerationRow[] };
@@ -3175,7 +3564,7 @@ app.get("/api/generations", async (c) => {
   );
   const generations = await Promise.all(
     (rows.results ?? []).map((row) =>
-      syncGenerationRow(c.env, user.id, apiKey, row, {
+      syncGenerationRow(c.env, user.id, keyFor, row, {
         persistMissing: false,
         pollActive: false,
         typicalSeconds: row.media_type ? typicals[row.media_type] ?? null : null,
@@ -3186,7 +3575,7 @@ app.get("/api/generations", async (c) => {
 
   if (scope === "library") {
     runInBackground(c, backfillMissingThumbnails(c.env, user.id));
-    if (apiKey) runInBackground(c, archiveMissingLibraryResults(c.env, user.id, apiKey));
+    runInBackground(c, archiveMissingLibraryResults(c.env, user.id, keyFor));
   }
 
   if (pageMeta) return c.json({ generations, ...pageMeta });
@@ -3251,7 +3640,6 @@ app.post("/api/generations/:id/last-frame", async (c) => {
 
 app.get("/api/generations/:id", async (c) => {
   const user = await requireUser(c);
-  const apiKey = await requireOxenKey(user, c.env);
   const id = c.req.param("id");
 
   const row = await c.env.DB.prepare(
@@ -3264,9 +3652,16 @@ app.get("/api/generations/:id", async (c) => {
     throw new HTTPException(404, { message: "Generation not found" });
   }
 
+  // Polling needs the key of the provider that ran this row. Oxen rows answer as before.
+  const providerId = rowProviderId(row);
+  const apiKey =
+    providerId === "oxen"
+      ? await requireOxenKey(user, c.env)
+      : await requireProviderKey(c.env, user, providerId);
   const typicals = await typicalWaitByMedia(c.env, user.id);
   const tagMap = await tagsByGeneration(c.env, user.id, [row.id]);
-  const generation = await syncGenerationRow(c.env, user.id, apiKey, row, {
+  const keyFor: ProviderKeyFor = async (wanted) => (wanted === providerId ? apiKey : null);
+  const generation = await syncGenerationRow(c.env, user.id, keyFor, row, {
     persistMissing: true,
     pollActive: true,
     typicalSeconds: row.media_type ? typicals[row.media_type] ?? null : null,
@@ -3291,7 +3686,7 @@ app.put("/api/generations/:id/tags", async (c) => {
   const generation = await syncGenerationRow(
     c.env,
     user.id,
-    await getOxenKey(user, c.env.ENCRYPTION_KEY),
+    providerKeyResolver(c.env.DB, user, c.env.ENCRYPTION_KEY),
     row,
     {
       persistMissing: false,
@@ -3314,7 +3709,8 @@ app.delete("/api/generations/:id", async (c) => {
     throw new HTTPException(404, { message: "Generation not found" });
   }
   const apiKey = await getOxenKey(user, c.env.ENCRYPTION_KEY);
-  const result = await removeStudioGeneration(c.env, user.id, row, { apiKey, fromOxen });
+  const keyFor = providerKeyResolver(c.env.DB, user, c.env.ENCRYPTION_KEY);
+  const result = await removeStudioGeneration(c.env, user.id, row, { apiKey, keyFor, fromOxen });
   return c.json({ ok: true, ...result });
 });
 
@@ -3334,6 +3730,7 @@ app.post("/api/generations/delete", async (c) => {
   const rows = await findOwnedGenerations(c.env, user.id, ids);
   const result = await removeStudioGenerations(c.env, user.id, rows, {
     apiKey: await getOxenKey(user, c.env.ENCRYPTION_KEY),
+    keyFor: providerKeyResolver(c.env.DB, user, c.env.ENCRYPTION_KEY),
     fromOxen: parseFromOxenFlag(body.fromOxen),
   });
   return c.json({
@@ -3385,6 +3782,7 @@ app.post("/api/library/cleanup", async (c) => {
     case "all": {
       const result = await deleteAllUserMedia(c.env, user.id, {
         apiKey: await getOxenKey(user, c.env.ENCRYPTION_KEY),
+        keyFor: providerKeyResolver(c.env.DB, user, c.env.ENCRYPTION_KEY),
         fromOxen,
       });
       return c.json({
@@ -3471,6 +3869,7 @@ export async function pollActiveGenerations(env: Env): Promise<{ polled: number 
   ).all<GenerationRow & { user_id: string }>();
   const rows = results ?? [];
   const users = new Map<string, UserRow>();
+  const resolvers = new Map<string, ProviderKeyFor>();
   let polled = 0;
   for (const row of rows) {
     if (!row.user_id) continue;
@@ -3483,8 +3882,12 @@ export async function pollActiveGenerations(env: Env): Promise<{ polled: number 
       user = loaded;
       users.set(row.user_id, loaded);
     }
-    const apiKey = await getOxenKey(user, env.ENCRYPTION_KEY);
-    await syncGenerationRow(env, user.id, apiKey, row, {
+    let keyFor = resolvers.get(user.id);
+    if (!keyFor) {
+      keyFor = providerKeyResolver(env.DB, user, env.ENCRYPTION_KEY);
+      resolvers.set(user.id, keyFor);
+    }
+    await syncGenerationRow(env, user.id, keyFor, row, {
       persistMissing: true,
       pollActive: true,
     });

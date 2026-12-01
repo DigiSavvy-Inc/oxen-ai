@@ -51,6 +51,7 @@ import { ExpandCorners, FullSizeMedia, type FitSlide } from "./FullSizeMedia";
 import { Loader } from "./Loader";
 import { PanelPlaceSwitch } from "./PanelPlace";
 import { ModelName } from "./ModeIcon";
+import { elsewhereLabel, generationProviderText } from "../lib/providers";
 import { StagedStill, StagedVideo } from "./StagedStill";
 
 function tileSrc(item: Generation, allowFull = false): string | null {
@@ -161,11 +162,14 @@ function ExpandPrompt({
   written,
   model,
   mode,
+  providerText,
 }: {
   prompt: string;
   written?: string | null;
   model: string;
   mode: string;
+  /** "VideoRouter · atlascloud · $1.02 charged" (#92). Null keeps the row as it was. */
+  providerText?: string | null;
 }) {
   const [open, setOpen] = useState(false);
   const modelName = model.trim();
@@ -192,6 +196,7 @@ function ExpandPrompt({
             <ModelName name={modelName} modes={runModes(mode)} />
           </span>
         ) : null}
+        {providerText ? <small className="history-provider">{providerText}</small> : null}
       </div>
       {hasPrompt ? (
         <div className={`history-prompt-panel${open ? " is-open" : ""}`}>
@@ -251,6 +256,7 @@ function chunkBatches<T>(items: T[], size = GALLERY_COLUMNS): T[][] {
 }
 
 export function Sidebar({
+  providerNames,
   logoUrl,
   generations,
   selectedId,
@@ -347,6 +353,8 @@ export function Sidebar({
   onClose?: () => void;
   onDownloadAll?: () => void;
   onDelete?: (ids: string[], scope: DeleteScope) => void;
+  /** More than one provider key is saved, so Oxen runs are named too (#92). */
+  providerNames?: boolean;
   attachedIds?: Set<string>;
   attachedMediaKeys?: ReadonlySet<string>;
   onAttach?: (item: Generation) => void;
@@ -671,6 +679,7 @@ export function Sidebar({
             <DeleteMenu
               className="media-delete"
               count={batchIds.length}
+              elsewhere={elsewhereLabel(batch.items)}
               label={multi ? `Delete ${batchIds.length} ${singleLabel}s` : `Delete ${singleLabel}`}
               onChoose={(scope) => deleteIds(batchIds, scope)}
             >
@@ -942,7 +951,11 @@ export function Sidebar({
             />
           ) : null}
           {onDelete ? (
-            <DeleteMenu count={livePicked.length} onChoose={(scope) => deleteIds(livePicked, scope)} />
+            <DeleteMenu
+              count={livePicked.length}
+              elsewhere={elsewhereLabel(pickedItems)}
+              onChoose={(scope) => deleteIds(livePicked, scope)}
+            />
           ) : null}
           {bulkNote ? <span className="history-bulk-note">{bulkNote}</span> : null}
         </div>
@@ -1102,6 +1115,7 @@ export function Sidebar({
                             written={preview.writtenPrompt}
                             model={preview.model}
                             mode={preview.mode}
+                            providerText={generationProviderText(preview, providerNames === true)}
                           />
                         ) : null}
                         {expandVisible.fitOpen && canFit && preview.resultUrl ? (

@@ -153,6 +153,18 @@ import { galleryChordTaken } from "./lib/shortcut-layer";
 import { useCollectionView } from "./lib/use-collection-view";
 import { useCollections } from "./lib/use-collections";
 import { generationCountForModelChange, pickModel } from "./lib/model-menu";
+import {
+  effectiveProvider,
+  providerChoices,
+  providerDisplayLabel,
+  providerModelControls,
+  providerModelEntries,
+  showProviderNames,
+  type ProviderId,
+  type ProviderQuote,
+  type ProviderSummary,
+  type VideoRouterControls,
+} from "./lib/providers";
 import { captureVideoLastFrame } from "./lib/last-frame";
 import { preferredAspectRatio, showGetLastFrame, takeStagedOfKind } from "./lib/params";
 import { assignFrames, type FrameTag } from "../worker/schema";
@@ -270,6 +282,7 @@ function draftFromGalleryItem(item: GalleryItem): GalleryDraftItem {
     url: item.url,
     role: item.kind === "audio" ? undefined : item.role ? normalizeMediaRole(item.role) : undefined,
     label: item.label ?? undefined,
+    ...(item.provider ? { provider: item.provider } : {}),
   };
 }
 
@@ -307,6 +320,13 @@ export default function App() {
   const [model, setModel] = useState("");
   const [modelQuery, setModelQuery] = useState("");
   const [controls, setControls] = useState<ModelControls | null>(null);
+  /** Providers and whether each has a key (#92). Oxen is the default; others run video only. */
+  const [providers, setProviders] = useState<ProviderSummary[]>([]);
+  const [chosenProvider, setChosenProvider] = useState<ProviderId>("oxen");
+  const [providerModels, setProviderModels] = useState<VideoRouterControls[]>([]);
+  const [providerQuote, setProviderQuote] = useState<ProviderQuote | null>(null);
+  /** Why the provider could not price the current settings. Generate waits for a price. */
+  const [providerQuoteError, setProviderQuoteError] = useState<string | null>(null);
   const [prompt, setPrompt] = useState("");
   const [shots, setShots] = useState<{ prompt: string; duration: string }[]>([]);
   const [documents, setDocuments] = useState<{ file: File; name: string }[]>([]);
@@ -719,7 +739,39 @@ export default function App() {
     }
   }, [user?.oxenKeyUnreadable, user?.hasOxenKey]);
 
+  /** The provider this press would use: the chosen one while it applies (video mode, key saved), else Oxen. */
+  const activeProvider = effectiveProvider(chosenProvider, providers, mode);
+
+  const refreshProviders = useCallback(async () => {
+    if (!user) {
+      setProviders([]);
+      return;
+    }
+    try {
+      setProviders((await api.providers()).providers);
+    } catch {
+      setProviders([]);
+    }
+  }, [user]);
+
+  useEffect(() => {
+    void refreshProviders();
+  }, [refreshProviders]);
+
+  // Buy Credits shows the balance of the provider selected for this press. Read through a ref so
+  // switching provider does not re-run the effects that depend on refreshCredits.
+  const activeProviderRef = useRef(activeProvider);
+  activeProviderRef.current = activeProvider;
   const refreshCredits = useCallback(async () => {
+    const current = activeProviderRef.current;
+    if (current !== "oxen") {
+      try {
+        setCredits(await api.providerBalance(current));
+      } catch {
+        setCredits(null);
+      }
+      return;
+    }
     if (!user?.hasOxenKey) {
       setCredits(null);
       return;
@@ -730,6 +782,11 @@ export default function App() {
       setCredits(null);
     }
   }, [user?.hasOxenKey]);
+
+  useEffect(() => {
+    if (!user) return;
+    void refreshCredits();
+  }, [activeProvider, user, refreshCredits]);
 
   const refreshFavorites = useCallback(async () => {
     if (!user?.hasOxenKey) {
@@ -1129,8 +1186,43 @@ export default function App() {
     attachDraft.current = null;
   }, [prompt]);
 
+  // A provider other than Oxen lists its own models; they belong to it, so none is pre-selected.
   useEffect(() => {
-    if (!user) return;
+    if (!user || activeProvider === "oxen") {
+      setProviderModels([]);
+      return;
+    }
+    let cancelled = false;
+    void api
+      .providerModels(activeProvider)
+      .then((data) => {
+        if (!cancelled) setProviderModels(data.models);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setProviderModels([]);
+          setError(err instanceof Error ? err.message : "Failed to load models");
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [user, activeProvider]);
+
+  useEffect(() => {
+    if (!user || activeProvider === "oxen") return;
+    const list = providerModelEntries(providerModels, mode);
+    setModels(list);
+    setModel((prev) => {
+      const held = modelHold.current;
+      modelHold.current = null;
+      if (held && list.some((item) => item.id === held)) return held;
+      return list.some((item) => item.id === prev) ? prev : "";
+    });
+  }, [user, activeProvider, providerModels, mode]);
+
+  useEffect(() => {
+    if (!user || activeProvider !== "oxen") return;
     let cancelled = false;
     void (async () => {
       try {
@@ -1163,10 +1255,11 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [user, mode, favorites, settings]);
+  }, [user, mode, favorites, settings, activeProvider]);
 
   useEffect(() => {
-    if (!modelQuery.trim() || !user?.hasOxenKey) return;
+    // Search is Oxen's catalog; another provider's list is already complete.
+    if (!modelQuery.trim() || !user?.hasOxenKey || activeProviderRef.current !== "oxen") return;
     const handle = window.setTimeout(() => {
       void api
         .searchModels(mode, modelQuery.trim())
@@ -1185,13 +1278,22 @@ export default function App() {
   }, [modelQuery, mode, user?.hasOxenKey]);
 
   useEffect(() => {
-    if (!user?.hasOxenKey || !model) {
+    const fromProvider = activeProvider !== "oxen";
+    if ((!fromProvider && !user?.hasOxenKey) || !model) {
+      setControls(null);
+      return;
+    }
+    // A provider model's controls come from its listed capabilities, not an Oxen schema.
+    const providerModel = fromProvider ? providerModels.find((item) => item.modelId === model) : undefined;
+    if (fromProvider && !providerModel) {
       setControls(null);
       return;
     }
     let cancelled = false;
-    void api
-      .modelDetail(model)
+    const loadControls: Promise<{ controls: ModelControls }> = providerModel
+      ? Promise.resolve({ controls: providerModelControls(providerModel) })
+      : api.modelDetail(model);
+    void loadControls
       .then((data) => {
         if (cancelled) return;
         setControls(data.controls);
@@ -1293,7 +1395,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [model, user?.hasOxenKey]);
+  }, [model, user?.hasOxenKey, activeProvider, providerModels]);
 
   useEffect(() => {
     const durationControl = controls?.duration;
@@ -1698,6 +1800,80 @@ export default function App() {
     );
     return new Map(images.map((item, index) => [item, tags[index] ?? null]));
   }, [frameChoices, frames, imageCap, staged]);
+
+  // The provider's own quote for this press (free on VideoRouter), asked again a moment after the
+  // settings stop changing. References only change the price by kind and count, so local files are
+  // priced as placeholders until they are sent.
+  const quoteKey = useMemo(() => {
+    if (activeProvider === "oxen" || !mode || !model || !controls) return null;
+    const refs = { images: 0, videos: 0, audios: 0, first: false, last: false };
+    for (const item of staged) {
+      if (item.kind === "image") {
+        const frame = stagedFrames.get(item) ?? null;
+        if (frame === "first") refs.first = true;
+        else if (frame === "last") refs.last = true;
+        else refs.images += 1;
+      } else if (item.kind === "video") refs.videos += 1;
+      else refs.audios += 1;
+    }
+    const body: Record<string, unknown> = {
+      mode,
+      model,
+      // Price is per second of video, not per word, so typing does not ask again.
+      prompt: "Price check",
+      num_generations: numGenerations,
+    };
+    if (modeIsVideo(mode)) {
+      const sent = durationToSend(duration, controls.duration ?? null);
+      if (sent != null && sent !== "") body.duration = sent;
+    }
+    if (resolution) body.resolution = resolution;
+    if (controls.aspectRatios?.length) body.aspect_ratio = aspectRatio;
+    if (controls.generateAudio) body.generate_audio = generateAudio;
+    const local = "local";
+    if (refs.first) body.first_frame = local;
+    if (refs.last) body.last_frame = local;
+    if (refs.images) body.images = Array(refs.images).fill(local);
+    if (refs.videos) body.videos = Array(refs.videos).fill(local);
+    if (refs.audios) body.audios = Array(refs.audios).fill(local);
+    return JSON.stringify(body);
+  }, [
+    activeProvider,
+    mode,
+    model,
+    controls,
+    staged,
+    stagedFrames,
+    numGenerations,
+    duration,
+    resolution,
+    aspectRatio,
+    generateAudio,
+  ]);
+
+  useEffect(() => {
+    setProviderQuote(null);
+    setProviderQuoteError(null);
+    if (!quoteKey || activeProvider === "oxen") return;
+    const controller = new AbortController();
+    const handle = window.setTimeout(() => {
+      api
+        .providerQuote(activeProvider, JSON.parse(quoteKey) as Record<string, unknown>, controller.signal)
+        .then((data) => {
+          setProviderQuote(data.quote);
+          if (!data.quote) setProviderQuoteError("no price came back");
+        })
+        .catch((err: unknown) => {
+          if (controller.signal.aborted) return;
+          // No price, so Generate stays off: a job is never sent without its quote.
+          setProviderQuoteError(err instanceof Error && err.message ? err.message : "the price check failed");
+        });
+    }, 450);
+    return () => {
+      window.clearTimeout(handle);
+      controller.abort();
+    };
+  }, [quoteKey, activeProvider]);
   const shown = useMemo(() => {
     const marks = new Map(namePlan.marks.map((mark) => [mark.key, mark.token]));
     const hand = staged.map((item) => ({
@@ -1893,7 +2069,11 @@ export default function App() {
   const taskForModel =
     controls?.referenceTask?.includes(referenceTask) ? referenceTask : undefined;
   const shotReady = shots.some((shot) => shot.prompt.trim());
-  const canGenerate = Boolean(
+  // A provider that quotes never gets a job without its price: Generate waits for the quote.
+  const quoteRequired =
+    activeProvider !== "oxen" &&
+    (providers.find((entry) => entry.id === activeProvider)?.quotes ?? true);
+  const composerReady = Boolean(
     user?.hasOxenKey &&
       mode &&
       model &&
@@ -1905,6 +2085,7 @@ export default function App() {
           (!referenceTaskNeedsVideo(taskForModel) || videoCount > 0) &&
           (!slotRequired(controls, "audio", mode) || audioCount > 0)),
   );
+  const canGenerate = composerReady && (!quoteRequired || mode === "chat" || providerQuote != null);
   const unattachedMention =
     mode && mode !== "chat" && controls?.mentions
       ? (missingMention(prompt, staged) ??
@@ -1914,7 +2095,9 @@ export default function App() {
       : null;
   const generateBlock = unattachedMention
     ? `The prompt mentions ${unattachedMention}, which isn’t attached. Attach it in the references or take it out of the prompt.`
-    : null;
+    : composerReady && quoteRequired && mode !== "chat" && providerQuoteError
+      ? `${providerDisplayLabel(activeProvider)} could not price this job (${providerQuoteError.replace(/\.$/, "")}), so nothing will be sent. Change a setting or try again in a moment.`
+      : null;
 
   async function onSavePrompt(name: string, body: string) {
     try {
@@ -2650,6 +2833,16 @@ export default function App() {
     }
   }
 
+  /** Models belong to a provider: a switch clears the model and puts the count back to 1×. */
+  function handleProviderChange(next: ProviderId) {
+    if (next === activeProvider) return;
+    setChosenProvider(next);
+    setModel("");
+    setNumGenerations(1);
+    setGetLastFrame(false);
+    setProviderQuote(null);
+  }
+
   function handleModelChange(next: string) {
     setNumGenerations((count) => generationCountForModelChange(model, next, count));
     setGetLastFrame(false);
@@ -2898,6 +3091,12 @@ export default function App() {
 
   /** Mode, model, and settings together. The model's controls finish the settings once they load. */
   function applyComposerDefaults(defaults: ComposerDefaults) {
+    // Models belong to a provider, so the saved provider comes back with the saved model.
+    const nextProvider = defaults.provider ?? "oxen";
+    if (nextProvider !== chosenProvider) {
+      setChosenProvider(nextProvider);
+      if (defaults.model) modelHold.current = defaults.model;
+    }
     if (defaults.model && isGenerationMode(defaults.mode) && defaults.mode !== mode) {
       modelHold.current = defaults.model;
     }
@@ -3481,7 +3680,14 @@ export default function App() {
   );
 
   const draftProjectId = activeProject && !shareName ? activeProject.id : null;
-  const currentDraft: ComposerDraft = { prompt, mode, model, settings: composerSettings(), promptIds };
+  const currentDraft: ComposerDraft = {
+    prompt,
+    mode,
+    model,
+    settings: composerSettings(),
+    promptIds,
+    ...(activeProvider !== "oxen" ? { provider: activeProvider } : {}),
+  };
   composerDraftRef.current = currentDraft;
   const draftKey = draftProjectId ? JSON.stringify(currentDraft) : null;
   useEffect(() => {
@@ -3827,6 +4033,7 @@ export default function App() {
         model,
         num_generations: numGenerations,
       };
+      if (activeProvider !== "oxen") payload.provider = activeProvider;
       if (multiPrompt) {
         payload.multi_prompt = prompt.trim()
           ? [{ ...multiPrompt[0], prompt: delivery.prompt }, ...multiPrompt.slice(1)]
@@ -3913,21 +4120,25 @@ export default function App() {
           resolution,
           quality,
         });
-        if (estimated.amount != null) payload.estimated_cost = estimated.amount;
+        if (activeProvider !== "oxen") {
+          if (providerQuote) payload.estimated_cost = providerQuote.estimateUsd;
+        } else if (estimated.amount != null) payload.estimated_cost = estimated.amount;
       }
       if (prompt.trim() && prompt.trim() !== delivery.prompt.trim()) {
         payload.base_prompt = prompt.trim();
       }
 
-      const { generations: created } = await api.generate(payload);
+      const { generations: created, warning } = await api.generate(payload);
       setKeepCanvasClear(false);
       setPeekId(null);
       setGenerations((prev) => mergeGenerations(prev, created));
       for (const item of created) startedHere.current.add(item.id);
       setSelectedId(created[0]?.id ?? null);
+      // Fewer jobs were created than the count asked for; say so, the quote covered all of them.
+      if (warning) setError(warning);
       if (projectRun) {
         setJobsNotice(null);
-        recordProjectRun(projectRun.id, { prompt, mode, model, settings: composerSettings(), promptIds });
+        recordProjectRun(projectRun.id, currentDraft);
       }
       void refreshCredits();
     } catch (err) {
@@ -4060,6 +4271,7 @@ export default function App() {
         ) : null}
         {activeProject && projectView === "jobs" ? (
           <ProjectJobs
+            providerNames={showProviderNames(providers)}
             jobs={projectJobs}
             loading={jobsLoading}
             error={jobsError}
@@ -4178,6 +4390,7 @@ export default function App() {
         <button type="button" className="slide-backdrop" aria-label="Close slots" onClick={() => setSlotsOpen(false)} />
       ) : null}
       <Sidebar
+        providerNames={showProviderNames(providers)}
         logoUrl={branding.logoUrl}
         generations={libraryItems}
         selectedId={peekId}
@@ -4370,7 +4583,10 @@ export default function App() {
               </button>
             </nav>
             <div className="main-top-right">
-              <CreditMeter credits={credits} />
+              <CreditMeter
+                credits={credits}
+                providerName={activeProvider !== "oxen" ? providerDisplayLabel(activeProvider) : null}
+              />
               <AccountMenu
                 userLogin={user.login}
                 avatarUrl={user.avatarUrl}
@@ -4444,6 +4660,7 @@ export default function App() {
             )}
             {peek ? (
               <LibraryPeek
+                providerNames={showProviderNames(providers)}
                 generation={peek}
                 variants={peekVariants}
                 attachedIds={attachedIds}
@@ -4587,6 +4804,11 @@ export default function App() {
             error={error}
             onGenerate={() => void onGenerate()}
             canGenerate={canGenerate}
+            provider={activeProvider}
+            providerChoices={providerChoices(providers, mode)}
+            onProviderChange={handleProviderChange}
+            providerQuote={providerQuote}
+            showProviderName={showProviderNames(providers)}
             looks={shareName ? undefined : looks}
             appliedLooks={activeLooks}
             onToggleLook={shareName ? undefined : toggleLook}
@@ -4632,6 +4854,11 @@ export default function App() {
           onLibraryCleanup={onLibraryCleanup}
           branding={branding}
           onBrandingChange={setBranding}
+          providers={providers}
+          onProvidersChange={async () => {
+            await refreshProviders();
+            void refreshCredits();
+          }}
         />
       ) : null}
       <HelpDock />

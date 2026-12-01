@@ -1,7 +1,8 @@
 import { createImageThumbnail, isRasterImage, THUMB_MAX_BYTES } from "./thumbs";
 import { putMediaObject } from "./media";
-import { cancelGeneration } from "./oxen";
 import { deleteOxenResultUrls } from "./oxen-delete";
+import { getProvider, rowProviderId, type ProviderId } from "./providers";
+import { isMissingProviderSchema } from "./providers/keys";
 import { deleteUserSlotFiles, forgetSlotFiles } from "./slots";
 import type { Env } from "./types";
 
@@ -43,9 +44,44 @@ export type LibraryAssetRow = {
   result_key?: string | null;
   thumb_key?: string | null;
   last_frame_key?: string | null;
+  /** The remote job id for every provider. */
   oxen_generation_id?: string | null;
   result_url?: string | null;
+  /** Missing before migration 0035, which means Oxen. */
+  provider?: string | null;
 };
+
+/** Looks up the caller's key for a provider other than Oxen. */
+export type ProviderKeyLookup = (providerId: ProviderId) => Promise<string | null>;
+
+export type RemoveOptions = {
+  /** The Oxen key. */
+  apiKey?: string | null;
+  /** Keys for other providers, used to cancel their in-flight jobs. */
+  keyFor?: ProviderKeyLookup;
+  fromOxen?: boolean;
+};
+
+const ASSET_COLUMNS = "id, status, result_key, thumb_key, last_frame_key, oxen_generation_id, result_url";
+
+/**
+ * Runs a generations SELECT with the provider column, or without it while migration 0035 is not
+ * applied. `{cols}` in `sql` becomes the column list.
+ */
+export async function selectAssetRows(env: Pick<Env, "DB">, sql: string, binds: unknown[]): Promise<LibraryAssetRow[]> {
+  try {
+    const found = await env.DB.prepare(sql.replace("{cols}", `${ASSET_COLUMNS}, provider`))
+      .bind(...binds)
+      .all<LibraryAssetRow>();
+    return found.results ?? [];
+  } catch (err) {
+    if (!isMissingProviderSchema(err)) throw err;
+    const found = await env.DB.prepare(sql.replace("{cols}", ASSET_COLUMNS))
+      .bind(...binds)
+      .all<LibraryAssetRow>();
+    return found.results ?? [];
+  }
+}
 
 /**
  * What happened to the Oxen copies of deleted items. `oxenDeleted` counts files Oxen confirmed it
@@ -137,17 +173,23 @@ async function deleteGenerationRecords(
   }
 }
 
-/** Queue DELETE only cancels a job that is still queued or running. Finished jobs are left alone. */
-async function cancelInFlightOxenJobs(
-  apiKey: string,
-  rows: LibraryAssetRow[],
-): Promise<void> {
+/**
+ * Cancels jobs that are still queued or running, each with the provider that ran it. Finished
+ * jobs are left alone. A provider without cancel (VideoRouter) is skipped: its job runs to the
+ * end, and the Studio row is removed anyway.
+ */
+async function cancelInFlightJobs(rows: LibraryAssetRow[], options: RemoveOptions): Promise<void> {
   for (const row of rows) {
     if (!row.oxen_generation_id || TERMINAL_STATUSES.has(row.status)) continue;
+    const provider = getProvider(rowProviderId(row));
+    if (!provider.cancel) continue;
+    const key =
+      provider.id === "oxen" ? (options.apiKey ?? null) : ((await options.keyFor?.(provider.id)) ?? null);
+    if (!key) continue;
     try {
-      await cancelGeneration(apiKey, row.oxen_generation_id);
+      await provider.cancel(key, row.oxen_generation_id);
     } catch {
-      /* already finished or missing on Oxen */
+      /* already finished or missing on the provider */
     }
   }
 }
@@ -157,8 +199,14 @@ async function removeOxenCopies(
   apiKey: string | null,
   rows: LibraryAssetRow[],
 ): Promise<OxenRemoval> {
+  // Only Oxen rows have Oxen copies. Other providers' result links are never sent to Oxen.
   const urls = [
-    ...new Set(rows.map((row) => row.result_url?.trim() ?? "").filter((url) => url.length > 0)),
+    ...new Set(
+      rows
+        .filter((row) => rowProviderId(row) === "oxen")
+        .map((row) => row.result_url?.trim() ?? "")
+        .filter((url) => url.length > 0),
+    ),
   ];
   if (urls.length === 0) return { ...NO_OXEN_REMOVAL };
   if (!apiKey) return { ...NO_OXEN_REMOVAL, oxenFailed: urls.length };
@@ -183,13 +231,12 @@ export async function findOwnedGenerations(
   const rows: LibraryAssetRow[] = [];
   for (const chunk of chunked(ids, ID_CHUNK)) {
     const marks = chunk.map(() => "?").join(", ");
-    const found = await env.DB.prepare(
-      `SELECT id, status, result_key, thumb_key, last_frame_key, oxen_generation_id, result_url
-       FROM generations WHERE user_id = ? AND id IN (${marks})`,
-    )
-      .bind(userId, ...chunk)
-      .all<LibraryAssetRow>();
-    rows.push(...(found.results ?? []));
+    rows.push(
+      ...(await selectAssetRows(env, `SELECT {cols} FROM generations WHERE user_id = ? AND id IN (${marks})`, [
+        userId,
+        ...chunk,
+      ])),
+    );
   }
   return rows;
 }
@@ -202,11 +249,11 @@ export async function removeStudioGenerations(
   env: Env,
   userId: string,
   rows: LibraryAssetRow[],
-  options: { apiKey?: string | null; fromOxen?: boolean } = {},
+  options: RemoveOptions = {},
 ): Promise<OxenRemoval> {
   if (rows.length === 0) return { ...NO_OXEN_REMOVAL };
   const apiKey = options.apiKey ?? null;
-  if (apiKey) await cancelInFlightOxenJobs(apiKey, rows);
+  await cancelInFlightJobs(rows, options);
   const oxen = options.fromOxen ? await removeOxenCopies(apiKey, rows) : { ...NO_OXEN_REMOVAL };
   await deleteGenerationRecords(env, userId, rows);
   await forgetSlotFiles(
@@ -221,7 +268,7 @@ export function removeStudioGeneration(
   env: Env,
   userId: string,
   row: LibraryAssetRow,
-  options: { apiKey?: string | null; fromOxen?: boolean } = {},
+  options: RemoveOptions = {},
 ): Promise<OxenRemoval> {
   return removeStudioGenerations(env, userId, [row], options);
 }
@@ -245,19 +292,11 @@ export async function deleteUserR2Prefix(env: Env, userId: string): Promise<numb
 export async function deleteAllUserMedia(
   env: Env,
   userId: string,
-  options: { apiKey?: string | null; fromOxen?: boolean } = {},
+  options: RemoveOptions = {},
 ): Promise<{ deleted: number; r2Deleted: number } & OxenRemoval> {
-  const rows =
-    (
-      await env.DB.prepare(
-        `SELECT id, status, result_key, thumb_key, last_frame_key, oxen_generation_id, result_url
-         FROM generations WHERE user_id = ?`,
-      )
-        .bind(userId)
-        .all<LibraryAssetRow>()
-    ).results ?? [];
+  const rows = await selectAssetRows(env, `SELECT {cols} FROM generations WHERE user_id = ?`, [userId]);
   const apiKey = options.apiKey ?? null;
-  if (apiKey) await cancelInFlightOxenJobs(apiKey, rows);
+  await cancelInFlightJobs(rows, options);
   const oxen = options.fromOxen ? await removeOxenCopies(apiKey, rows) : { ...NO_OXEN_REMOVAL };
   try {
     await env.DB.prepare(`DELETE FROM generation_tags WHERE user_id = ?`)

@@ -1,7 +1,7 @@
 import { acceptGalleryLabel } from "./gallery-handle";
 import { ownedMediaKey } from "./galleries";
 import { COLLECTION_MAX_PER_PROFILE, COLLECTION_NAME_MAX } from "./gallery-limits";
-import { previewFor, thumbKeyByResult } from "./gallery-present";
+import { previewFor, providerByResult, thumbKeyByResult } from "./gallery-present";
 import { clampHistoryPageSize } from "./history-page-size";
 import type { LibraryMedia } from "./library-page";
 import { displayStoredMediaUrl } from "./media";
@@ -47,6 +47,8 @@ export type CollectionAssetJson = {
   galleryName: string;
   /** How many of the collection's galleries hold it. */
   galleryCount: number;
+  /** Set when a provider other than Oxen made it. */
+  provider?: string;
 };
 
 export type CollectionAssetsPage = {
@@ -661,10 +663,17 @@ export async function collectionAssets(
     userId,
     page.map((entry) => entry.row.media_key),
   );
+  const providers = await providerByResult(
+    env.DB,
+    userId,
+    page.map((entry) => entry.row.media_key),
+  );
   const assets = await Promise.all(
     page.map(async ({ row, kind, gallery, holders }) => {
       const preview = await previewFor(env, { kind, name: row.name, key: row.media_key }, thumbs);
+      const provider = providers.get(row.media_key);
       return {
+        ...(provider ? { provider } : {}),
         key: row.media_key,
         kind,
         name: row.name,

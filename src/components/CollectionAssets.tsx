@@ -32,6 +32,7 @@ import { deleteOutcome, type DeleteOutcome, type DeleteScope } from "../lib/medi
 import { MEDIA_FILTERS } from "../lib/media-filters";
 import { referenceRoleTitle } from "../lib/reference-roles";
 import type { SlotAddItem, SlotAddNotice, SlotChoice } from "../lib/slot-add";
+import { elsewhereLabel } from "../lib/providers";
 import { DeleteMenu } from "./DeleteMenu";
 import { FullSizeMedia } from "./FullSizeMedia";
 import { RoleGlyph } from "./GalleryRoleSelect";
@@ -260,6 +261,7 @@ export function CollectionAssets(props: CollectionAssetsProps) {
       {chosen.length > 0 ? (
         <CollectionAssetsBar
           count={chosen.length}
+          elsewhere={elsewhereLabel(chosen)}
           downloading={downloading}
           deleting={deleting}
           onDownload={props.onDownload ? () => void downloadPicked() : undefined}
@@ -458,6 +460,8 @@ function CoverIcon() {
 /** The selection bar: the count, then the same controls as the past-work bar, in its order. */
 export function CollectionAssetsBar(props: {
   count: number;
+  /** The provider's name when none of the picked files ran on Oxen. */
+  elsewhere?: string | null;
   downloading?: boolean;
   deleting?: boolean;
   onDownload?: () => void;
@@ -506,6 +510,7 @@ export function CollectionAssetsBar(props: {
       {props.onDelete ? (
         <DeleteMenu
           count={props.count}
+          elsewhere={props.elsewhere}
           disabled={props.deleting}
           label="Delete the selected files"
           onChoose={props.onDelete}

@@ -44,9 +44,12 @@ export function DeleteMenu({
   children = "Delete",
   label,
   disabled = false,
+  elsewhere = null,
 }: {
   /** Items the choice will act on. Shown in the menu. */
   count: number;
+  /** The provider's name when none of the items ran on Oxen. The menu then never mentions Oxen. */
+  elsewhere?: string | null;
   onChoose: (scope: DeleteScope) => void;
   className?: string;
   children?: ReactNode;
@@ -165,7 +168,7 @@ export function DeleteMenu({
               onClick={(event) => event.stopPropagation()}
             >
               <p className="delete-menu-head">Delete {itemCount(count)}</p>
-              {deleteChoices(count).map((choice) => (
+              {deleteChoices(count, elsewhere).map((choice) => (
                 <button
                   key={choice.scope}
                   type="button"

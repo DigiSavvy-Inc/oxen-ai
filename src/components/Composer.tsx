@@ -45,6 +45,13 @@ import {
 } from "../lib/mentions";
 import { shortenFileName } from "../lib/files";
 import {
+  providerDisplayLabel,
+  quoteLabel,
+  type ProviderId,
+  type ProviderQuote,
+  type ProviderSummary,
+} from "../lib/providers";
+import {
   PHONE_LAYOUT_QUERY,
   anchorHoldDelta,
   applyAnchorDelta,
@@ -306,6 +313,15 @@ type Props = {
   nameHovers?: NameHover[];
   /** Take counts that were reduced, or names that were left off the send. */
   nameNotice?: string | null;
+  /** Who runs this job. Oxen unless the user picked another provider for a video mode. */
+  provider?: ProviderId;
+  /** Providers to pick from. The switch shows only with two or more. */
+  providerChoices?: ProviderSummary[];
+  onProviderChange?: (provider: ProviderId) => void;
+  /** The provider's price for this press (non-Oxen providers). */
+  providerQuote?: ProviderQuote | null;
+  /** More than one provider key is saved, so the provider is named where money is committed. */
+  showProviderName?: boolean;
 };
 
 const PROMPT_HEIGHT_BASE = 96;
@@ -437,6 +453,20 @@ export function Composer(props: Props) {
     resolution: props.resolution,
     quality: props.quality,
   });
+  const provider = props.provider ?? "oxen";
+  const providerName = providerDisplayLabel(provider);
+  const onOxen = provider === "oxen";
+  // Oxen is priced from the model's schema; other providers by their own quote.
+  const priceLabel = onOxen
+    ? cost.amount != null
+      ? cost.label
+      : null
+    : props.providerQuote
+      ? quoteLabel(props.providerQuote)
+      : null;
+  const nameOnButton = props.showProviderName === true && props.mode !== "chat";
+  const quoteNotes = !onOxen ? (props.providerQuote?.notes ?? []) : [];
+  const providerOptions = props.providerChoices ?? [];
 
   function controlPrice(kind: "resolution" | "quality", value: string) {
     switch (kind) {
@@ -1491,9 +1521,12 @@ export function Composer(props: Props) {
           ) : null}
           {props.promptLengthNotice ? <p className="composer-hint prompt-length-notice">{props.promptLengthNotice}</p> : null}
           {props.modelDelivery &&
-          (props.modelDelivery !== props.prompt.trim() || (props.deliveryNotes ?? []).length > 0) ? (
+          (props.modelDelivery !== props.prompt.trim() ||
+            (props.deliveryNotes ?? []).length > 0 ||
+            nameOnButton) ? (
             <details className="model-delivery">
               <summary>What the model receives</summary>
+              {nameOnButton ? <p className="model-delivery-provider">Sent to {providerName}</p> : null}
               {props.modelDelivery !== props.prompt.trim() ? <pre>{props.modelDelivery}</pre> : null}
               {(props.deliveryNotes ?? []).length > 0 ? (
                 <ul>
@@ -1906,14 +1939,31 @@ export function Composer(props: Props) {
         {props.error ? <div className="error-banner">{props.error}</div> : null}
 
         <div className="composer-toolbar">
+          {providerOptions.length > 1 && props.onProviderChange ? (
+            <ToolbarField label="Provider">
+              <select
+                className="select"
+                aria-label="Provider"
+                value={provider}
+                onChange={(e) => props.onProviderChange?.(e.target.value as ProviderId)}
+              >
+                {providerOptions.map((option) => (
+                  <option key={option.id} value={option.id}>
+                    {providerDisplayLabel(option.id)}
+                  </option>
+                ))}
+              </select>
+            </ToolbarField>
+          ) : null}
           <ModelMenu
             models={props.models}
-            preferred={props.preferred}
+            preferred={onOxen ? props.preferred : []}
             value={props.model}
             query={props.modelQuery}
             onQueryChange={props.onModelQueryChange}
             onChange={props.onModelChange}
           />
+          {onOxen ? (
           <ToolbarField label="Favorite">
             <button
               type="button"
@@ -1927,6 +1977,7 @@ export function Composer(props: Props) {
               {props.isFavorite ? "★" : "☆"}
             </button>
           </ToolbarField>
+          ) : null}
 
           {props.mode !== "chat" ? (
           <>
@@ -2311,9 +2362,9 @@ export function Composer(props: Props) {
                   ? props.generateBlock
                   : props.busy
                     ? "Queuing generation"
-                    : cost.amount != null
-                      ? `Generate, estimated ${cost.label}, Command Enter`
-                      : "Generate, Command Enter"
+                    : `Generate${nameOnButton ? ` on ${providerName}` : ""}${
+                        priceLabel ? `, estimated ${priceLabel}` : ""
+                      }, Command Enter`
             }
           >
             {props.busy ? (
@@ -2321,8 +2372,12 @@ export function Composer(props: Props) {
             ) : (
               <>
                 {props.mode === "chat" ? "Send" : "Generate"}
-                {props.mode !== "chat" && cost.amount != null ? (
-                  <span className="primary-btn-cost">{cost.label}</span>
+                {nameOnButton ? <span className="primary-btn-provider">· {providerName}</span> : null}
+                {props.mode !== "chat" && priceLabel ? (
+                  <span className="primary-btn-cost">
+                    {nameOnButton ? "· " : ""}
+                    {priceLabel}
+                  </span>
                 ) : null}
                 <span className="primary-btn-shortcut" aria-hidden>
                   <kbd>⌘</kbd>
@@ -2338,6 +2393,9 @@ export function Composer(props: Props) {
           </p>
         ) : null}
         {props.nameNotice ? <p className="composer-hint">{props.nameNotice}</p> : null}
+        {quoteNotes.length > 0 ? (
+          <p className="composer-hint provider-quote-note">May differ on {providerName}: {quoteNotes.join(". ")}.</p>
+        ) : null}
         {framesOnly && imageCount === 0 ? <p className="composer-hint">Add a first frame.</p> : null}
         {!framesOnly && slotRequired(props.controls, "image", props.mode) ? (
           <p className="composer-hint">This model needs at least one reference image.</p>

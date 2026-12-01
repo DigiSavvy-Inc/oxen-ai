@@ -16,6 +16,7 @@ import {
   selectionSummary,
 } from "../lib/media-selection";
 import type { SlotAddItem, SlotAddNotice, SlotChoice } from "../lib/slot-add";
+import { elsewhereLabel } from "../lib/providers";
 import { DeleteMenu } from "./DeleteMenu";
 import { HistoryGalleryActions } from "./HistoryGalleryActions";
 import { SlotAddActions } from "./SlotAddActions";
@@ -189,6 +190,7 @@ export function HistoryGroupBar({
           <DeleteMenu
             className="history-gallery-tool"
             count={targets.ids.length}
+            elsewhere={elsewhereLabel(targetItems)}
             onChoose={(scope) => onDelete(targets.ids, scope)}
           >
             {actionLabel("Delete", targets)}

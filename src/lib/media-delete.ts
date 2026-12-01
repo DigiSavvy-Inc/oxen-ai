@@ -12,9 +12,25 @@ export function itemCount(count: number): string {
   return count === 1 ? "1 item" : `${count} items`;
 }
 
-/** The two rows of the Delete menu, in the order they are shown. The permanent one is last. */
-export function deleteChoices(count: number): DeleteChoice[] {
+/**
+ * The two rows of the Delete menu, in the order they are shown. The permanent one is last.
+ *
+ * `elsewhere` names the provider when none of the items ran on Oxen (#92). There is no Oxen copy
+ * then, and Studio cannot delete the provider's copy, so the menu offers Remove from Studio only
+ * and does not mention Oxen.
+ */
+export function deleteChoices(count: number, elsewhere?: string | null): DeleteChoice[] {
   const many = count !== 1;
+  if (elsewhere) {
+    return [
+      {
+        scope: "studio",
+        title: "Remove from Studio",
+        detail: `Takes ${itemCount(count)} out of Studio. ${elsewhere} keeps ${many ? "its copies" : "its copy"} until ${many ? "they expire" : "it expires"} there.`,
+        danger: false,
+      },
+    ];
+  }
   return [
     {
       scope: "studio",

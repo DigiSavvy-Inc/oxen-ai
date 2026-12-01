@@ -1,4 +1,5 @@
 import { acceptPromptIds } from "./project-prompts";
+import { acceptProviderId, type ProviderId } from "./providers/types";
 
 /**
  * The composer state a project keeps between visits. Sessions folded into this:
@@ -38,6 +39,8 @@ export type ComposerDefaults = {
   settings: ComposerSettings;
   /** True when the Brief chose the model. Runs then keep the model and mode as they are. */
   pinned?: boolean;
+  /** The provider the model belongs to (#92). Absent means Oxen. */
+  provider?: ProviderId;
 };
 
 export type ComposerDraft = ComposerDefaults & {
@@ -89,6 +92,8 @@ export function acceptComposerDraft(raw: unknown): ComposerDraft | null {
   };
   const promptIds = record.promptIds === undefined ? null : acceptPromptIds(record.promptIds);
   if (promptIds) draft.promptIds = promptIds;
+  const provider = acceptProviderId(record.provider);
+  if (provider && provider !== "oxen") draft.provider = provider;
   return draft;
 }
 
@@ -101,6 +106,8 @@ export function acceptComposerDefaults(raw: unknown): ComposerDefaults | null {
     settings: acceptComposerSettings(record.settings),
   };
   if (record.pinned === true && defaults.model) defaults.pinned = true;
+  const provider = acceptProviderId(record.provider);
+  if (provider && provider !== "oxen") defaults.provider = provider;
   return defaults;
 }
 

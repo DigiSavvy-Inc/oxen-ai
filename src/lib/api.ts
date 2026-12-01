@@ -8,6 +8,7 @@ import type { AppliedPrompt, ProjectPrompt } from "../../worker/project-prompts"
 import type { ReferenceCaps, ReferenceModel } from "../../worker/reference-models";
 import type { MediaRole } from "../../worker/schema";
 import { withLiveMediaRefs } from "./media-links";
+import type { ProviderId, ProviderQuote, ProviderSettings, ProviderSummary, VideoRouterControls } from "./providers";
 
 export { firstSupportedMode, modelSupportsMode };
 export { estimateGenerationCost, type OxenPricing };
@@ -154,7 +155,14 @@ export type LibraryMediaFilter = "" | "image" | "video" | "audio";
 
 export type Generation = {
   id: string;
+  /** The remote job id for every provider. */
   oxenGenerationId: string;
+  /** Who ran it. Missing on older responses, which means Oxen. */
+  provider?: ProviderId;
+  /** The host a routing provider ran it on, when reported. */
+  providerHost?: string | null;
+  /** What the provider charged, when it reports a real charge. */
+  actualCostUsd?: number | null;
   mode: GenerationMode | string;
   model: string;
   prompt: string | null;
@@ -257,6 +265,8 @@ export type CollectionAsset = {
   galleryName: string;
   /** How many of the collection's galleries hold it. */
   galleryCount: number;
+  /** Set when a provider other than Oxen made the file. */
+  provider?: string | null;
 };
 
 export type CollectionAssetsPage = {
@@ -276,6 +286,8 @@ export type GalleryItem = {
   thumbUrl?: string | null;
   role?: string | null;
   label?: string | null;
+  /** Set when a provider other than Oxen made the file. */
+  provider?: string | null;
 };
 
 export type Gallery = {
@@ -573,6 +585,38 @@ export const api = {
     }).then((r) => parseJson(r)),
   clearOxenKey: () =>
     fetch("/api/settings/oxen-key", { method: "DELETE" }).then((r) => parseJson(r)),
+  providers: () => fetch("/api/providers").then((r) => parseJson<{ providers: ProviderSummary[] }>(r)),
+  saveProviderKey: (id: ProviderId, apiKey: string) =>
+    fetch(`/api/providers/${encodeURIComponent(id)}/key`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ apiKey }),
+    }).then((r) => parseJson<{ ok: boolean }>(r)),
+  clearProviderKey: (id: ProviderId) =>
+    fetch(`/api/providers/${encodeURIComponent(id)}/key`, { method: "DELETE" }).then((r) =>
+      parseJson<{ ok: boolean }>(r),
+    ),
+  saveProviderSettings: (id: ProviderId, settings: ProviderSettings) =>
+    fetch(`/api/providers/${encodeURIComponent(id)}/settings`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(settings),
+    }).then((r) => parseJson<{ ok: boolean; settings: ProviderSettings }>(r)),
+  providerBalance: (id: ProviderId) =>
+    fetch(`/api/providers/${encodeURIComponent(id)}/balance`).then((r) =>
+      parseJson<CreditBalance & { provider: ProviderId }>(r),
+    ),
+  providerModels: (id: ProviderId) =>
+    fetch(`/api/providers/${encodeURIComponent(id)}/models`).then((r) =>
+      parseJson<{ provider: ProviderId; models: VideoRouterControls[] }>(r),
+    ),
+  providerQuote: (id: ProviderId, body: Record<string, unknown>, signal?: AbortSignal) =>
+    fetch(`/api/providers/${encodeURIComponent(id)}/quote`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal,
+    }).then((r) => parseJson<{ quote: ProviderQuote | null }>(r)),
   branding: () => fetch("/api/branding").then((r) => parseJson<InstanceBranding>(r)),
   saveBranding: (body: { name: string; clearLogo?: boolean }) =>
     fetch("/api/branding", {
@@ -636,7 +680,10 @@ export const api = {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(await withLiveMediaRefs(body, renewMediaLinks)),
-    }).then((r) => parseJson<{ generations: Generation[] }>(r)),
+    }).then((r) =>
+      // `warning`: fewer jobs were created than asked for (a provider without `n`); the rest were not sent.
+      parseJson<{ generations: Generation[]; warning?: string }>(r),
+    ),
   chat: (body: { model: string; messages: unknown[] }) =>
     fetch("/api/chat", {
       method: "POST",

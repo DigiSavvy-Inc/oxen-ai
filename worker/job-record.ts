@@ -1,5 +1,6 @@
 import type { AppliedLook } from "./looks";
 import type { AppliedPrompt } from "./project-prompts";
+import type { ProviderId } from "./providers/types";
 import type { MediaKind, MediaRole } from "./schema";
 
 /**
@@ -59,7 +60,16 @@ export type ProjectJobJson = {
   refs: JobRefJson[];
   settings: Record<string, JobSettingValue>;
   multiPrompt: JobShot[] | null;
+  /** The estimate when it was sent (the provider's quote, or the composer's estimate). */
   cost: number | null;
+  /** The quote's maximum when the job could cost more than the estimate. */
+  costMax: number | null;
+  /** What the provider charged, once every output has reported it. */
+  actualCost: number | null;
+  /** Who ran it. Rows from before #92 are Oxen's. */
+  provider: ProviderId;
+  /** The host a routing provider ran it on, when reported. */
+  providerHost: string | null;
   status: JobStatus;
   outputs: JobOutputJson[];
 };
@@ -117,6 +127,23 @@ export function parseJobParams(paramsJson: string | null | undefined): Record<st
   } catch {
     return null;
   }
+}
+
+const HOST_MAX = 120;
+
+/** The host a routing provider ran the job on (`studio_host`), or null. */
+export function hostFromParams(paramsJson: string | null | undefined): string | null {
+  const value = parseJobParams(paramsJson)?.studio_host;
+  return typeof value === "string" && value.trim() ? value.trim().slice(0, HOST_MAX) : null;
+}
+
+/** params_json with `studio_host` set, or null when it is already that host or params are unreadable. */
+export function mergeStudioHost(paramsJson: string | null | undefined, host: string): string | null {
+  const trimmed = host.trim().slice(0, HOST_MAX);
+  if (!trimmed) return null;
+  const params = paramsJson ? parseJobParams(paramsJson) : {};
+  if (!params || params.studio_host === trimmed) return null;
+  return JSON.stringify({ ...params, studio_host: trimmed });
 }
 
 /** The settings that went to Oxen, by field name. Media, prompt, and model are left out. */
@@ -183,7 +210,22 @@ export type JobRow = {
   project_id?: string | null;
   created_at: number;
   updated_at: number;
+  /** Missing before migration 0035. */
+  provider?: string | null;
+  actual_cost_usd?: number | null;
 };
+
+/** The batch's real charge: the sum of its rows' charges, once every row has one. */
+export function batchActualCost(rows: readonly { actual_cost_usd?: unknown }[]): number | null {
+  if (rows.length === 0) return null;
+  let sum = 0;
+  for (const row of rows) {
+    const charge = acceptJobCost(row.actual_cost_usd);
+    if (charge == null) return null;
+    sum += charge;
+  }
+  return Math.round(sum * 10_000) / 10_000;
+}
 
 /** Rows grouped into batches, newest batch first, outputs in the order they were made. */
 export function groupJobRows<T extends { id: string; batch_id?: string | null; created_at: number }>(

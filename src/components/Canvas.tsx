@@ -21,6 +21,7 @@ import { LastFrameStill } from "./LastFrameStill";
 import { ExpandCorners, FullSizeMedia, type FitSlide } from "./FullSizeMedia";
 import { Loader } from "./Loader";
 import { ModeIcons } from "./ModeIcon";
+import { elsewhereLabel, providerDisplayLabel } from "../lib/providers";
 import { StagedStill, StagedVideo } from "./StagedStill";
 
 function fitSlides(variants: Generation[]): FitSlide[] {
@@ -159,6 +160,8 @@ function WaitPanel({ generation }: { generation: Generation }) {
     progress: generation.progress,
     typicalSeconds: generation.typicalSeconds,
     nowMs,
+    providerLabel:
+      generation.provider && generation.provider !== "oxen" ? providerDisplayLabel(generation.provider) : null,
   });
 
   return (
@@ -376,7 +379,11 @@ export function Canvas({
               </button>
             ) : null}
             {onDelete ? (
-              <DeleteMenu count={1} onChoose={(scope) => onDelete(generation.id, scope)} />
+              <DeleteMenu
+                count={1}
+                elsewhere={elsewhereLabel([generation])}
+                onChoose={(scope) => onDelete(generation.id, scope)}
+              />
             ) : null}
           </div>
         </div>

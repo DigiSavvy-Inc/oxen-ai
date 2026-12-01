@@ -116,6 +116,37 @@ The committed `wrangler.jsonc` is safe for local development: no production OAut
 
 Scripts and agents can use the Studio API with a personal token from Settings → API tokens. Each token has a daily dollar cap and a fixed scope. See [docs/api.md](docs/api.md).
 
+## Providers
+
+Oxen runs every job by default. Video jobs can also go to [VideoRouter](https://videorouter.sh/docs/api-reference).
+Nothing is configured on the server for that: each person saves their own VideoRouter key in
+Settings → Providers, encrypted with `ENCRYPTION_KEY` like the Oxen key. A self-hoster only needs to:
+
+1. Apply migration `0035_providers.sql` (`provider`, `actual_cost_usd`, and the `provider_keys` table).
+   Studio keeps working before it is applied; every row then reads as Oxen.
+2. Set `PUBLIC_BASE_URL`. VideoRouter downloads references from signed Studio links, so a job with
+   references fails early, with a plain message, when the Studio has no public address (local dev).
+
+VideoRouter outputs are archived to R2 like Oxen results. The price shown before sending is VideoRouter's
+quote, and a job is never sent without one. The quote is an estimate, not a ceiling: what VideoRouter
+actually charged is stored per job (`actual_cost_usd`), shown next to the quote when they differ, and
+used by Project Spend. API tokens run Oxen jobs only.
+
+### Writing a provider adapter
+
+A provider is one file in `worker/providers/` implementing the `Provider` interface in
+`worker/providers/types.ts`: `listModels`, `quote`, `enqueue`, `poll`, `download`, and optionally
+`cancel` and `balance`. Set `quotes: true` when `quote` prices a job; Studio then refuses to send a job it
+could not price. When `enqueue` sends several jobs and a later one fails, throw `ProviderPartialEnqueue`
+with the ones created so Studio records them and tells the person. Keep the request and response mappers pure and exported so they can be tested
+(see `videorouter.ts` and `test/videorouter.test.ts`). Then add the id to `PROVIDER_IDS` and a label to
+`PROVIDER_LABELS` in `types.ts`, and register the adapter in `worker/providers/index.ts`. The generate,
+poll, archive, cancel, and delete paths read the provider from the row and need no change. The remote
+job id lives in `generations.oxen_generation_id` for every provider; the name is historical.
+Adapter rules: never log a key, never send the key to a download host, map the provider's statuses to
+`queued`, `running`, `succeeded`, `failed`, and throw on a 5xx poll so it counts as a poll failure rather
+than a failed job.
+
 ## Mac app
 
 A native Mac shell lives in `macos/`. Download it from Releases or build it yourself;

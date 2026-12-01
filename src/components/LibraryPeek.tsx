@@ -9,6 +9,7 @@ import { ExpandCorners, FullSizeMedia, type FitSlide } from "./FullSizeMedia";
 import { LastFrameStill } from "./LastFrameStill";
 import { Loader } from "./Loader";
 import { PanelPlaceSwitch } from "./PanelPlace";
+import { elsewhereLabel, generationProviderText } from "../lib/providers";
 
 function fitSlides(variants: Generation[]): FitSlide[] {
   return variants.flatMap((item) => {
@@ -60,7 +61,10 @@ export function LibraryPeek({
   onSelectVariant,
   onDownload,
   onRemove,
+  providerNames = false,
 }: {
+  /** More than one provider key is saved, so Oxen runs are named too (#92). */
+  providerNames?: boolean;
   generation: Generation;
   variants: Generation[];
   attachedIds: Set<string>;
@@ -97,6 +101,9 @@ export function LibraryPeek({
         <div className="library-peek-copy">
           <strong>{label}</strong>
           <span>{generation.model}</span>
+          {generationProviderText(generation, providerNames) ? (
+            <small className="library-peek-provider">{generationProviderText(generation, providerNames)}</small>
+          ) : null}
         </div>
         <div className="library-peek-tools">
           <PanelPlaceSwitch />
@@ -219,6 +226,7 @@ export function LibraryPeek({
               <DeleteMenu
                 className="ghost-btn library-peek-remove"
                 count={1}
+                elsewhere={elsewhereLabel([generation])}
                 onChoose={(scope) => onRemove([generation.id], scope)}
               />
             ) : null}

@@ -12,6 +12,7 @@ import { useTileReorder } from "../lib/tile-reorder";
 import type { CollectionControls } from "../lib/use-collections";
 import type { MediaRole } from "../../worker/schema";
 import { CollectionSections, MoveToCollection, type MoveOrder } from "./CollectionSections";
+import { elsewhereLabel } from "../lib/providers";
 import { DeleteMenu } from "./DeleteMenu";
 import { FullSizeMedia } from "./FullSizeMedia";
 import { Loader } from "./Loader";
@@ -439,6 +440,7 @@ export function GalleryBrowser(props: Props) {
           )}
           <DeleteMenu
             count={deletable.length}
+            elsewhere={elsewhereLabel(deletable)}
             disabled={props.saving || deletable.length === 0}
             label="Delete the selected files"
             onChoose={(scope) => {
