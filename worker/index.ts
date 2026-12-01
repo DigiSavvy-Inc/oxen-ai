@@ -2609,6 +2609,11 @@ function requireProvider(raw: string): Provider {
   return getProvider(id);
 }
 
+/** Why a job with references cannot go to a provider from a Studio with no public address. */
+function noPublicReferencesMessage(label: string): string {
+  return `${label} has to download reference files from a public address, and this copy of Studio is running on your own machine. Remove the references to test here, or use the live Studio.`;
+}
+
 /** A reference link a quote can price. Non-https links (data URIs, local dev) stand in as a placeholder. */
 function quoteReference(c: StudioContext, url: string): string {
   return url.startsWith("https://") ? url : `${publicOrigin(c).replace(/^http:/, "https:")}/api/media/quote-reference`;
@@ -2693,6 +2698,11 @@ app.post("/api/providers/:id/quote", async (c) => {
   const apiKey = await requireProviderKey(c.env, user, provider.id);
   const settings = await readProviderSettings(c.env.DB, user.id, provider.id);
   const job = parsed.job;
+  // Without a public address the provider cannot fetch references, and it refuses to price a
+  // localhost link. Say so plainly instead of passing its error along.
+  if (providerJobRefCount(job) > 0 && !c.env.PUBLIC_BASE_URL) {
+    throw new HTTPException(400, { message: noPublicReferencesMessage(provider.label) });
+  }
   const priced = {
     ...job,
     count: 1,
@@ -2735,7 +2745,7 @@ async function generateWithProvider(
   if (providerJobRefCount(job) > 0) {
     if (!c.env.PUBLIC_BASE_URL) {
       throw new HTTPException(400, {
-        message: `${provider.label} downloads references from a public Studio link, and this Studio has no PUBLIC_BASE_URL (local dev). Remove the references, or run this on the deployed Studio.`,
+        message: noPublicReferencesMessage(provider.label),
       });
     }
     const signing = {
