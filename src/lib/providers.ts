@@ -207,3 +207,58 @@ export function providerModelControls(controls: VideoRouterControls): ModelContr
     frames: frames ? { references: slots.some((slot) => slot.kind === "image"), firstFace: false, lastFace: false } : null,
   };
 }
+
+/** VideoRouter adds this to every job, on top of the per-second rate. */
+export const VIDEOROUTER_FEE_RATE = 0.025;
+
+/** What a model would cost for the current settings, and the settings the figure is for. */
+export type ModelPrice = { usd: number; seconds: number; resolution: string | null };
+
+/**
+ * A model's price from its own rate card, for the model menu. It uses the duration and resolution
+ * set in the composer when the model allows them. A duration outside the model's range is brought
+ * inside it, and a resolution the model lacks falls back to its cheapest one, so the figure is
+ * always for a job the model can run. The label names the seconds and resolution it used.
+ */
+export function providerModelPrice(
+  controls: Pick<VideoRouterControls, "rates" | "duration">,
+  opts: { duration: unknown; resolution: string; count: number },
+): ModelPrice | null {
+  const rates = Object.entries(controls.rates ?? {}).filter(
+    (entry): entry is [string, number] => typeof entry[1] === "number" && Number.isFinite(entry[1]) && entry[1] > 0,
+  );
+  if (rates.length === 0) return null;
+  const asked = rates.find(([key]) => key === opts.resolution);
+  const flat = rates.find(([key]) => key === "*");
+  const cheapest = rates.filter(([key]) => key !== "*").sort((a, b) => a[1] - b[1])[0];
+  const [key, rate] = asked ?? flat ?? cheapest ?? rates[0]!;
+  const wanted = typeof opts.duration === "string" ? Number(opts.duration) : opts.duration;
+  let seconds = typeof wanted === "number" && Number.isFinite(wanted) && wanted > 0 ? wanted : 5;
+  if (controls.duration) seconds = Math.min(Math.max(seconds, controls.duration.min), controls.duration.max);
+  const count = Math.max(1, Math.floor(opts.count) || 1);
+  const total = rate * seconds * (1 + VIDEOROUTER_FEE_RATE) * count;
+  return { usd: Math.round(total * 10_000) / 10_000, seconds, resolution: key === "*" ? null : key };
+}
+
+/** "about $2.64 · 30s · 480p". The same "about" as the Generate button: a rate card is not a bill. */
+export function providerModelPriceLabel(price: ModelPrice): string {
+  const parts = [`about ${usd(price.usd)}`, `${price.seconds}s`];
+  if (price.resolution) parts.push(price.resolution);
+  return parts.join(" · ");
+}
+
+/** Cheapest first. Models with no price go last. Ties keep the order they came in. */
+export function sortModelsByPrice<T extends { id: string }>(
+  models: readonly T[],
+  prices: ReadonlyMap<string, ModelPrice | null>,
+): T[] {
+  return models
+    .map((model, index) => ({ model, index, usd: prices.get(model.id)?.usd ?? null }))
+    .sort((a, b) => {
+      if (a.usd == null && b.usd == null) return a.index - b.index;
+      if (a.usd == null) return 1;
+      if (b.usd == null) return -1;
+      return a.usd - b.usd || a.index - b.index;
+    })
+    .map((entry) => entry.model);
+}

@@ -159,7 +159,11 @@ import {
   providerDisplayLabel,
   providerModelControls,
   providerModelEntries,
+  providerModelPrice,
+  providerModelPriceLabel,
   showProviderNames,
+  sortModelsByPrice,
+  type ModelPrice,
   type ProviderId,
   type ProviderQuote,
   type ProviderSummary,
@@ -741,6 +745,27 @@ export default function App() {
 
   /** The provider this press would use: the chosen one while it applies (video mode, key saved), else Oxen. */
   const activeProvider = effectiveProvider(chosenProvider, providers, mode);
+  // On a provider with a rate card, the model menu shows each model's price for the duration,
+  // resolution, and count set now, cheapest first.
+  const modelPrices = useMemo(() => {
+    const prices = new Map<string, ModelPrice | null>();
+    if (activeProvider === "oxen") return prices;
+    for (const entry of providerModels) {
+      prices.set(entry.modelId, providerModelPrice(entry, { duration, resolution, count: numGenerations }));
+    }
+    return prices;
+  }, [activeProvider, providerModels, duration, resolution, numGenerations]);
+  const menuModels = useMemo(
+    () => (activeProvider === "oxen" ? models : sortModelsByPrice(models, modelPrices)),
+    [activeProvider, models, modelPrices],
+  );
+  const modelDetail = useCallback(
+    (modelId: string) => {
+      const price = modelPrices.get(modelId);
+      return price ? providerModelPriceLabel(price) : null;
+    },
+    [modelPrices],
+  );
 
   const refreshProviders = useCallback(async () => {
     if (!user) {
@@ -4704,7 +4729,8 @@ export default function App() {
           <Composer
             mode={mode}
             onModeChange={handleModeChange}
-            models={models}
+            models={menuModels}
+            modelDetail={activeProvider === "oxen" ? undefined : modelDetail}
             preferred={favorites}
             model={model}
             onModelChange={handleModelChange}

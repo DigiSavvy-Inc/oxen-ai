@@ -9,11 +9,14 @@ import {
   providerChoices,
   providerModelControls,
   providerModelEntries,
+  providerModelPrice,
+  providerModelPriceLabel,
   quoteLabel,
   recordCostLabel,
   recordProviderLabel,
   runningOnLabel,
   showProviderNames,
+  sortModelsByPrice,
   type ProviderSummary,
   type VideoRouterControls,
 } from "../src/lib/providers";
@@ -197,5 +200,61 @@ describe("the provider is kept with composer drafts", () => {
     expect(acceptComposerDefaults({ mode: "text-to-video", model: "m", provider: "nope" })).not.toHaveProperty(
       "provider",
     );
+  });
+});
+
+// The model menu shows what each model would cost for the settings in the composer, so the
+// figure has to be for a job that model can actually run, and the cheapest has to come first.
+describe("model menu prices", () => {
+  const card = (rates: Record<string, number>, duration: { min: number; max: number; step: number } | null) => ({
+    rates,
+    duration,
+  });
+
+  it("prices the chosen duration and resolution, with the platform fee and the count", () => {
+    const price = providerModelPrice(card({ "480p": 0.1, "720p": 0.2 }, { min: 4, max: 15, step: 1 }), {
+      duration: "10",
+      resolution: "720p",
+      count: 2,
+    });
+    expect(price).toEqual({ usd: 4.1, seconds: 10, resolution: "720p" });
+    expect(providerModelPriceLabel(price!)).toBe("about $4.10 · 10s · 720p");
+  });
+
+  it("brings the duration inside the model's range and says which seconds it priced", () => {
+    const price = providerModelPrice(card({ "480p": 0.1 }, { min: 4, max: 15, step: 1 }), {
+      duration: 30,
+      resolution: "480p",
+      count: 1,
+    });
+    expect(price?.seconds).toBe(15);
+    expect(providerModelPriceLabel(price!)).toContain("15s");
+  });
+
+  it("falls back to the model's cheapest resolution when it lacks the chosen one", () => {
+    const price = providerModelPrice(card({ "1080p": 0.5, "720p": 0.2 }, null), {
+      duration: 5,
+      resolution: "480p",
+      count: 1,
+    });
+    expect(price).toEqual({ usd: 1.025, seconds: 5, resolution: "720p" });
+  });
+
+  it("uses a flat rate without naming a resolution, and has no price without a rate", () => {
+    const flat = providerModelPrice(card({ "*": 0.04 }, null), { duration: 5, resolution: "480p", count: 1 });
+    expect(flat).toEqual({ usd: 0.205, seconds: 5, resolution: null });
+    expect(providerModelPriceLabel(flat!)).toBe("about $0.20 · 5s");
+    expect(providerModelPrice(card({}, null), { duration: 5, resolution: "", count: 1 })).toBeNull();
+  });
+
+  it("orders cheapest first and puts models with no price last", () => {
+    const prices = new Map([
+      ["dear", { usd: 3, seconds: 5, resolution: null }],
+      ["cheap", { usd: 0.5, seconds: 5, resolution: null }],
+      ["unknown", null],
+      ["mid", { usd: 1, seconds: 5, resolution: null }],
+    ]);
+    const sorted = sortModelsByPrice([{ id: "dear" }, { id: "unknown" }, { id: "mid" }, { id: "cheap" }], prices);
+    expect(sorted.map((entry) => entry.id)).toEqual(["cheap", "mid", "dear", "unknown"]);
   });
 });

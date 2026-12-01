@@ -322,6 +322,8 @@ type Props = {
   providerQuote?: ProviderQuote | null;
   /** The selected provider's balance in USD, shown in parentheses on the switch. */
   providerBalance?: number | null;
+  /** A second line under each model in the menu, such as its price for the current settings. */
+  modelDetail?: (modelId: string) => string | null;
   /** More than one provider key is saved, so the provider is named where money is committed. */
   showProviderName?: boolean;
 };
@@ -1966,6 +1968,7 @@ export function Composer(props: Props) {
             query={props.modelQuery}
             onQueryChange={props.onModelQueryChange}
             onChange={props.onModelChange}
+            detail={props.modelDetail ? (entry) => props.modelDetail?.(entry.id) ?? null : undefined}
           />
           {onOxen ? (
           <ToolbarField label="Favorite">
