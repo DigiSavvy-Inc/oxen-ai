@@ -1,0 +1,128 @@
+/**
+ * Generation providers (#92). Oxen is the default and the only one for image, audio, and chat.
+ * Another provider is one adapter file implementing `Provider`, registered in ./index.ts. The
+ * generate, poll, archive, cancel, and delete paths read the provider from the generation row
+ * and call it through this interface, so they do not change when a provider is added.
+ *
+ * No bindings here: the client imports the ids and kinds.
+ */
+
+export const PROVIDER_IDS = ["oxen"] as const;
+
+export type ProviderId = (typeof PROVIDER_IDS)[number];
+
+export const DEFAULT_PROVIDER: ProviderId = "oxen";
+
+/** What a provider can make. Chat is Oxen-only and never reaches the generic path. */
+export type ProviderKind = "image" | "video" | "audio" | "chat";
+
+/** A price before sending. `maxUsd` equals `estimateUsd` when the job cannot cost more. */
+export type ProviderQuote = {
+  estimateUsd: number;
+  maxUsd: number;
+  /** Plain lines on what may differ from the request (fields ignored, adjusted, or unverified). */
+  notes: string[];
+};
+
+export type ProviderEnqueued = { jobId: string; status: string };
+
+/** One poll of a remote job, in Studio's status words (queued, running, succeeded, failed, cancelled). */
+export type ProviderPoll = {
+  status: string;
+  resultUrl: string | null;
+  /** The real charge in USD, when the provider reports one. A failed job reports 0. */
+  costUsd: number | null;
+  error: string | null;
+  /** The host that ran the job, when the provider routes between hosts. */
+  host?: string | null;
+  enqueuedAt?: number | null;
+  startedAt?: number | null;
+  etaSeconds?: number | null;
+  progress?: number | null;
+  /** The provider's own response, for provider-only extras (Oxen drafts). */
+  raw?: Record<string, unknown>;
+};
+
+/**
+ * A provider-neutral job. The route resolves references to signed Studio https URLs before an
+ * adapter sees them; adapters map this to their own request body.
+ */
+export type ProviderJob = {
+  model: string;
+  prompt: string;
+  kind: "image" | "video" | "audio";
+  durationSecs?: number;
+  resolution?: string;
+  aspectRatio?: string;
+  generateAudio?: boolean;
+  startImageUrl?: string;
+  endImageUrl?: string;
+  images: string[];
+  videos: string[];
+  audios: string[];
+  /** Outputs wanted. A provider without `n` sends this many separate jobs. */
+  count: number;
+};
+
+/** Per-user provider settings stored with the key (provider_keys.settings_json). */
+export type ProviderSettings = {
+  /** VideoRouter: let the router try pricier hosts when the first is unavailable. Off by default. */
+  allowFallbacks?: boolean;
+};
+
+export type DownloadedResult = { bytes: ArrayBuffer; contentType: string };
+
+export interface Provider {
+  id: ProviderId;
+  label: string;
+  kinds: readonly ProviderKind[];
+  /** False when the provider has no cancel endpoint. The UI then offers Remove from Studio only. */
+  canCancel: boolean;
+  /** Most outputs one Generate press may ask for. */
+  maxCount: number;
+  listModels(key: string): Promise<unknown[]>;
+  /** A price for `job`, or null when the provider has no quote endpoint (the composer estimates). */
+  quote(key: string, job: ProviderJob, settings: ProviderSettings): Promise<ProviderQuote | null>;
+  /** Sends the job. Returns one entry per output; all share one Studio batch. */
+  enqueue(
+    key: string,
+    job: ProviderJob | Record<string, unknown>,
+    settings: ProviderSettings,
+  ): Promise<ProviderEnqueued[]>;
+  poll(key: string, jobId: string): Promise<ProviderPoll>;
+  cancel?(key: string, jobId: string): Promise<void>;
+  /** Remaining balance in USD, or null when unknown. */
+  balance?(key: string): Promise<number | null>;
+  /** Downloads a finished result so Studio can archive it in R2. Must not leak the key off-host. */
+  download(key: string, url: string): Promise<DownloadedResult>;
+}
+
+export function acceptProviderId(raw: unknown): ProviderId | null {
+  if (typeof raw !== "string") return null;
+  const value = raw.trim().toLowerCase();
+  return (PROVIDER_IDS as readonly string[]).includes(value) ? (value as ProviderId) : null;
+}
+
+/**
+ * The provider that ran a generation row. Rows written before migration 0035, or read while it
+ * is not yet applied, have no `provider` and are Oxen's.
+ */
+export function rowProviderId(row: { provider?: unknown } | null | undefined): ProviderId {
+  return acceptProviderId(row?.provider) ?? DEFAULT_PROVIDER;
+}
+
+export function acceptProviderSettings(raw: unknown): ProviderSettings {
+  let value = raw;
+  if (typeof value === "string") {
+    try {
+      value = JSON.parse(value) as unknown;
+    } catch {
+      return {};
+    }
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const record = value as Record<string, unknown>;
+  const out: ProviderSettings = {};
+  if (typeof record.allowFallbacks === "boolean") out.allowFallbacks = record.allowFallbacks;
+  return out;
+}

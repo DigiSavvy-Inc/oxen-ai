@@ -3,8 +3,10 @@ import { GALLERY_MAX_ITEMS } from "./gallery-limits";
 import {
   deleteStoredMedia,
   removeStudioGenerations,
+  selectAssetRows,
   type LibraryAssetRow,
   type OxenRemoval,
+  type RemoveOptions,
 } from "./library";
 import { forgetSlotFiles } from "./slots";
 import type { Env } from "./types";
@@ -39,14 +41,14 @@ async function generationsForKeys(
   const rows: LibraryAssetRow[] = [];
   for (const chunk of chunked(keys, KEY_CHUNK)) {
     const marks = chunk.map(() => "?").join(", ");
-    const found = await db
-      .prepare(
-        `SELECT id, status, result_key, thumb_key, last_frame_key, oxen_generation_id, result_url
-         FROM generations WHERE user_id = ? AND result_key IN (${marks})`,
-      )
-      .bind(userId, ...chunk)
-      .all<LibraryAssetRow>();
-    rows.push(...(found.results ?? []));
+    // With the provider, so a non-Oxen result is never sent to the Oxen delete.
+    rows.push(
+      ...(await selectAssetRows(
+        { DB: db },
+        `SELECT {cols} FROM generations WHERE user_id = ? AND result_key IN (${marks})`,
+        [userId, ...chunk],
+      )),
+    );
   }
   return rows;
 }
@@ -87,7 +89,7 @@ export async function deleteGalleryFiles(
   env: Env,
   userId: string,
   keys: readonly string[],
-  options: { apiKey?: string | null; fromOxen?: boolean } = {},
+  options: RemoveOptions = {},
 ): Promise<{ deleted: number } & OxenRemoval> {
   const rows = await generationsForKeys(env.DB, userId, keys);
   const oxen = await removeStudioGenerations(env, userId, rows, options);

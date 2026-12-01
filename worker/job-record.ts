@@ -119,6 +119,23 @@ export function parseJobParams(paramsJson: string | null | undefined): Record<st
   }
 }
 
+const HOST_MAX = 120;
+
+/** The host a routing provider ran the job on (`studio_host`), or null. */
+export function hostFromParams(paramsJson: string | null | undefined): string | null {
+  const value = parseJobParams(paramsJson)?.studio_host;
+  return typeof value === "string" && value.trim() ? value.trim().slice(0, HOST_MAX) : null;
+}
+
+/** params_json with `studio_host` set, or null when it is already that host or params are unreadable. */
+export function mergeStudioHost(paramsJson: string | null | undefined, host: string): string | null {
+  const trimmed = host.trim().slice(0, HOST_MAX);
+  if (!trimmed) return null;
+  const params = paramsJson ? parseJobParams(paramsJson) : {};
+  if (!params || params.studio_host === trimmed) return null;
+  return JSON.stringify({ ...params, studio_host: trimmed });
+}
+
 /** The settings that went to Oxen, by field name. Media, prompt, and model are left out. */
 export function jobSettingsFromParams(paramsJson: string | null | undefined): Record<string, JobSettingValue> {
   const params = parseJobParams(paramsJson);
