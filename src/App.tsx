@@ -2837,6 +2837,8 @@ export default function App() {
   function handleProviderChange(next: ProviderId) {
     if (next === activeProvider) return;
     setChosenProvider(next);
+    // The balance belongs to the provider being left; clear it until the new one loads.
+    setCredits(null);
     setModel("");
     setNumGenerations(1);
     setGetLastFrame(false);
@@ -4808,6 +4810,7 @@ export default function App() {
             providerChoices={providerChoices(providers, mode)}
             onProviderChange={handleProviderChange}
             providerQuote={providerQuote}
+            providerBalance={credits?.remaining ?? null}
             showProviderName={showProviderNames(providers)}
             looks={shareName ? undefined : looks}
             appliedLooks={activeLooks}

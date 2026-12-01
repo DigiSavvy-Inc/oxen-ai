@@ -320,6 +320,8 @@ type Props = {
   onProviderChange?: (provider: ProviderId) => void;
   /** The provider's price for this press (non-Oxen providers). */
   providerQuote?: ProviderQuote | null;
+  /** The selected provider's balance in USD, shown in parentheses on the switch. */
+  providerBalance?: number | null;
   /** More than one provider key is saved, so the provider is named where money is committed. */
   showProviderName?: boolean;
 };
@@ -1949,7 +1951,9 @@ export function Composer(props: Props) {
               >
                 {providerOptions.map((option) => (
                   <option key={option.id} value={option.id}>
-                    {providerDisplayLabel(option.id)}
+                    {option.id === provider && props.providerBalance != null
+                      ? `${providerDisplayLabel(option.id)} ($${props.providerBalance.toFixed(2)})`
+                      : providerDisplayLabel(option.id)}
                   </option>
                 ))}
               </select>

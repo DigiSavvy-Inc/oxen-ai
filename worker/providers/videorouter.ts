@@ -21,7 +21,7 @@ import {
 
 export const VIDEOROUTER_BASE = "https://videorouter.sh/v1";
 export const VIDEOROUTER_KEY_PREFIX = "llmr_sk_";
-export const VIDEOROUTER_BILLING_URL = "https://videorouter.sh";
+export const VIDEOROUTER_BILLING_URL = "https://videorouter.sh/billing";
 export const VIDEOROUTER_MAX_COUNT = 4;
 
 const MODEL_CACHE_MS = 5 * 60 * 1000;
