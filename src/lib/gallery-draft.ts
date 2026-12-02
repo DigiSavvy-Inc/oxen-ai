@@ -11,6 +11,8 @@ export type GalleryDraftItem = {
   label?: string;
   /** Set when a provider other than Oxen made the file; the Delete menu then never mentions Oxen. */
   provider?: string;
+  /** For people. Not sent to the model. */
+  note?: string;
 };
 
 /**
