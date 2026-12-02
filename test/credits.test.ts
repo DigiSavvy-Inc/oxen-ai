@@ -4,6 +4,7 @@ import {
   creditBalanceResponse,
   fetchOxenCredits,
   parseCreditsRemaining,
+  parseOxenCreditBalance,
 } from "../worker/credits";
 
 const originalFetch = globalThis.fetch;
@@ -28,21 +29,72 @@ describe("parseCreditsRemaining", () => {
   });
 });
 
-describe("fetchOxenCredits", () => {
-  it("reads remaining from Oxen /api/users/me when present", async () => {
-    globalThis.fetch = async (input) => {
-      expect(String(input)).toBe("https://hub.oxen.ai/api/users/me");
-      return new Response(JSON.stringify({ remaining: 42.1 }), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      });
-    };
-    await expect(fetchOxenCredits("test-key")).resolves.toBe(42.1);
+describe("parseOxenCreditBalance", () => {
+  it("adds unrestricted and restricted credits from namespace_credit", () => {
+    expect(
+      parseOxenCreditBalance({
+        namespace_credit: {
+          unrestricted_credits: "11.76",
+          restricted_credits: "0.00",
+          available_credits: "11.76",
+        },
+      }),
+    ).toBe(11.76);
+    expect(
+      parseOxenCreditBalance({
+        namespace_credit: { unrestricted_credits: 10, restricted_credits: 1.5 },
+      }),
+    ).toBe(11.5);
   });
 
-  it("returns null when no candidate exposes a balance", async () => {
+  it("treats an explicit zero as a balance", () => {
+    expect(
+      parseOxenCreditBalance({
+        namespace_credit: {
+          unrestricted_credits: "0",
+          restricted_credits: "0",
+          available_credits: "0",
+        },
+      }),
+    ).toBe(0);
+    expect(parseOxenCreditBalance({ namespace_credit: { available_credits: 0 } })).toBe(0);
+  });
+
+  it("uses available_credits when the split fields are absent", () => {
+    expect(parseOxenCreditBalance({ namespace_credit: { available_credits: "4.50" } })).toBe(4.5);
+    expect(parseOxenCreditBalance({ available_credits: 9 })).toBe(9);
+  });
+
+  it("returns null when Oxen sends no credit number", () => {
+    expect(parseOxenCreditBalance({ namespace_credit: {} })).toBeNull();
+    expect(parseOxenCreditBalance({ user: { username: "ME" } })).toBeNull();
+    expect(parseOxenCreditBalance(null)).toBeNull();
+  });
+});
+
+describe("fetchOxenCredits", () => {
+  it("reads the dollar total from Oxen /api/user/credits", async () => {
+    globalThis.fetch = async (input, init) => {
+      expect(String(input)).toBe("https://hub.oxen.ai/api/user/credits");
+      const headers = new Headers(init?.headers);
+      expect(headers.get("Authorization")).toBe("Bearer test-key");
+      return new Response(
+        JSON.stringify({
+          namespace_credit: {
+            unrestricted_credits: "11.76",
+            restricted_credits: "0",
+            available_credits: "11.76",
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    };
+    await expect(fetchOxenCredits("test-key")).resolves.toBe(11.76);
+  });
+
+  it("returns null when the credits payload has no number", async () => {
     globalThis.fetch = async () =>
-      new Response(JSON.stringify({ user: { username: "ME" } }), {
+      new Response(JSON.stringify({ namespace_credit: { username: "ME" } }), {
         status: 200,
         headers: { "Content-Type": "application/json" },
       });

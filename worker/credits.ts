@@ -98,16 +98,37 @@ export function parseCreditsRemaining(data: unknown, depth = 0): number | null {
   return null;
 }
 
+/**
+ * Dollars from Oxen's `GET /api/user/credits`.
+ * The body is `{ namespace_credit: { unrestricted_credits, restricted_credits, available_credits } }`.
+ * Oxen's own header adds unrestricted and restricted (strings or numbers). `available_credits` is the
+ * spendable amount when those two fields are absent. Zero is a balance; a missing object is not.
+ */
+export function parseOxenCreditBalance(data: unknown): number | null {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+  const record = data as Record<string, unknown>;
+  const nested = record.namespace_credit;
+  const source =
+    nested && typeof nested === "object" && !Array.isArray(nested)
+      ? (nested as Record<string, unknown>)
+      : record;
+  const unrestricted = asFiniteNumber(source.unrestricted_credits);
+  const restricted = asFiniteNumber(source.restricted_credits);
+  if (unrestricted != null || restricted != null) return (unrestricted ?? 0) + (restricted ?? 0);
+  return asFiniteNumber(source.available_credits);
+}
+
 export async function fetchOxenCredits(apiKey: string): Promise<number | null> {
   try {
-    const res = await fetch(`${OXEN_HUB}/api/users/me`, {
+    const res = await fetch(`${OXEN_HUB}/api/user/credits`, {
       headers: {
         Authorization: `Bearer ${apiKey}`,
         Accept: "application/json",
       },
     });
     if (!res.ok) return null;
-    return parseCreditsRemaining(await res.json());
+    const data: unknown = await res.json();
+    return parseOxenCreditBalance(data) ?? parseCreditsRemaining(data);
   } catch {
     return null;
   }
