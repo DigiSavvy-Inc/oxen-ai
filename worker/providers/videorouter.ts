@@ -21,8 +21,13 @@ import {
  * cancel, no moderation fields, and no face input. Outputs are kept 30 days; Studio archives them
  * to R2. The mappers below are pure and exported for tests.
  *
- * Images and audio answer in the same request (`run`). Images wait at most IMAGE_MAX_WAIT_SEC and
- * then hand off to a job id the poll path follows; audio comes back as the file's bytes.
+ * Images and audio answer in the same request (`run`). Studio makes that call from a Durable
+ * Object alarm (InlineRunner in worker/index.ts), not from the browser's request, so a closed page
+ * cannot lose a paid file. Images wait at most IMAGE_MAX_WAIT_SEC and then hand off to a job id the
+ * poll path follows; audio comes back as the file's bytes.
+ *
+ * The real charge, fee included, is the `x-llmrouter-cost-usd` response header on images, speech,
+ * and sound effects. An image body's `usage.cost` is the price before the fee.
  */
 
 export const VIDEOROUTER_BASE = "https://videorouter.sh/v1";
@@ -32,12 +37,13 @@ export const VIDEOROUTER_MAX_COUNT = 4;
 
 /**
  * How long an image call waits before VideoRouter hands it off to a job id (it allows 10–270).
- * Short, so the call, the download, and the R2 copy finish inside the ~30 seconds a Worker keeps
- * running after the browser goes away; slower images finish on the poll path.
+ * Short, so a slow image finishes on the existing poll path instead of holding the runner.
  */
 export const IMAGE_MAX_WAIT_SEC = 20;
-/** Image files one image-to-image job may carry. The model list does not state a limit. */
-export const VIDEOROUTER_IMAGE_REFERENCES = 4;
+/** VideoRouter's platform fee on top of a model's rate. */
+export const VIDEOROUTER_FEE_RATE = 0.025;
+/** The response header with the real charge in USD, fee included. */
+export const VIDEOROUTER_COST_HEADER = "x-llmrouter-cost-usd";
 
 const MODEL_CACHE_MS = 5 * 60 * 1000;
 const DOWNLOAD_MS = 60_000;
@@ -47,8 +53,8 @@ const MAX_REDIRECTS = 5;
 export class VideoRouterError extends ProviderApiError {
   override name = "VideoRouterError";
   readonly status: number;
-  constructor(message: string, status: number) {
-    super(message);
+  constructor(message: string, status: number, opts: { mayHaveCharged?: boolean } = {}) {
+    super(message, opts);
     this.status = status;
   }
 }
@@ -106,7 +112,10 @@ export type VideoRouterControls = {
   kind?: VideoRouterKind;
   /** What one rate is for: second, image, song, 1m_characters. Missing means second. */
   unit?: string | null;
-  /** Rate keys, e.g. 480p, 720p. Null when the model has one flat rate (`*`). */
+  /**
+   * Video: rate keys, e.g. 480p, 720p. Image: the sizes its rate card prices, as `imageSizeOptions`
+   * reads them (2K, or 1024x1024/high). Null when the model has one flat rate (`*`).
+   */
   resolutions: string[] | null;
   duration: { min: number; max: number; step: number } | null;
   aspectRatios: string[] | null;
@@ -168,9 +177,37 @@ function modelKind(model: Pick<VideoRouterModel, "type">): VideoRouterKind {
   return type === "image" || type === "speech" || type === "music" || type === "sfx" ? type : "video";
 }
 
+const K_RESOLUTION = /^\d+(\.\d+)?K$/i;
+const PIXEL_SIZE = /^\d+x\d+$/i;
+
+/**
+ * The size choices an image model's rate card prices. Its keys are not plain resolutions: "*"
+ * (one flat rate), "2K/standard" (resolution/quality), or "1024x1024/high" (size/quality). A K
+ * resolution is offered as the part before "/" (VideoRouter prices `resolution: "2K"` at the 2K
+ * rate, and silently prices a raw "2K/standard" at the default). A pixel size is offered whole and
+ * goes out as `size` and `quality` (`imageSizeFields`). Any other key shape is not offered.
+ */
+export function imageSizeOptions(rateKeys: readonly string[]): string[] {
+  const options = new Set<string>();
+  for (const raw of rateKeys) {
+    const [head = "", quality] = raw.trim().split("/");
+    if (K_RESOLUTION.test(head)) options.add(head.toUpperCase());
+    else if (PIXEL_SIZE.test(head)) options.add(quality ? `${head.toLowerCase()}/${quality}` : head.toLowerCase());
+  }
+  return [...options].sort(resolutionOrder);
+}
+
+/** The request fields for an image size option: `resolution`, or `size` (and `quality`). Never the raw key. */
+export function imageSizeFields(option: string | null | undefined): Record<string, string> {
+  const [head = "", quality] = (option?.trim() ?? "").split("/");
+  if (PIXEL_SIZE.test(head)) return quality ? { size: head.toLowerCase(), quality } : { size: head.toLowerCase() };
+  if (K_RESOLUTION.test(head)) return { resolution: head.toUpperCase() };
+  return {};
+}
+
 /**
  * Image and audio models list no capabilities, so they get no controls beyond what their rate card
- * names: an image model's rate keys are its resolutions, like a video model's. Audio has none.
+ * names: an image model gets the sizes its rates are keyed by (`imageSizeOptions`). Audio has none.
  */
 export function controlsFromVideoRouterModel(model: VideoRouterModel): VideoRouterControls {
   const kind = modelKind(model);
@@ -182,7 +219,9 @@ export function controlsFromVideoRouterModel(model: VideoRouterModel): VideoRout
   }
   const resolutions = isAudioKind(kind)
     ? []
-    : Object.keys(rates).filter((key) => key !== "*").sort(resolutionOrder);
+    : kind === "image"
+      ? imageSizeOptions(Object.keys(rates))
+      : Object.keys(rates).filter((key) => key !== "*").sort(resolutionOrder);
   const unit = typeof model.pricing?.unit === "string" && model.pricing.unit.trim() ? model.pricing.unit.trim() : null;
   const span = caps.duration_secs;
   const min = finiteNumber(span?.min);
@@ -258,7 +297,7 @@ export function imageRouterBody(
   opts: { forQuote?: boolean } = {},
 ): Record<string, unknown> {
   const body: Record<string, unknown> = { model: job.model.trim(), prompt: job.prompt.trim(), n: 1 };
-  if (job.resolution) body.resolution = job.resolution;
+  Object.assign(body, imageSizeFields(job.resolution));
   if (job.aspectRatio) body.aspect_ratio = job.aspectRatio;
   if (job.images.length > 0) {
     body.input_references = job.images.map((url) => ({ type: "image_url" as const, image_url: { url } }));
@@ -271,7 +310,11 @@ export function imageRouterBody(
   return body;
 }
 
-/** One audio request. Speech reads `input` (and a `voice`); music and sound effects read `prompt`. */
+/**
+ * One audio request. Speech reads `input` (and a `voice` when one is set; some models have a
+ * default). Music and sound effects read `prompt`, and `duration` in seconds when one is set;
+ * without it the model's default applies (the estimate's notes say what it assumed).
+ */
 export function audioRouterBody(
   kind: "speech" | "music" | "sfx",
   job: ProviderJob,
@@ -284,6 +327,9 @@ export function audioRouterBody(
     if (voice) body.voice = voice;
   } else {
     body.prompt = job.prompt.trim();
+    if (job.durationSecs != null && Number.isFinite(job.durationSecs) && job.durationSecs > 0) {
+      body.duration = job.durationSecs;
+    }
   }
   body.provider = providerRouting(settings);
   return body;
@@ -446,15 +492,45 @@ export function pollFromVideo(data: unknown, jobId?: string): ProviderPoll {
   };
 }
 
-/** A finished image body, `{ data: [{ url } | { b64_json }], usage: { cost } }`. The cost includes the fee. */
-export function imageOutput(data: unknown): { url: string | null; b64: string | null; costUsd: number | null } {
+/** A USD amount from a header or body field, or null. */
+function usdValue(raw: unknown): number | null {
+  const value = finiteNumber(typeof raw === "string" && raw.trim() ? Number(raw) : raw);
+  return value != null && value >= 0 ? value : null;
+}
+
+/** The real charge from `x-llmrouter-cost-usd`, fee included, or null when the header is missing. */
+export function chargedFromHeaders(headers: Headers | null | undefined): number | null {
+  return usdValue(headers?.get(VIDEOROUTER_COST_HEADER) ?? null);
+}
+
+/**
+ * A finished image body, `{ data: [{ url } | { b64_json, media_type }], usage: { cost } }`.
+ * `usage.cost` is the price before the platform fee, so `costUsd` adds the fee. The header's charge
+ * replaces it when there is one (`imageCharge`).
+ */
+export function imageOutput(data: unknown): {
+  url: string | null;
+  b64: string | null;
+  mediaType: string | null;
+  costUsd: number | null;
+} {
   const record = (data && typeof data === "object" ? data : {}) as { data?: unknown; usage?: unknown };
-  const first = (Array.isArray(record.data) ? record.data[0] : null) as { url?: unknown; b64_json?: unknown } | null;
+  const first = (Array.isArray(record.data) ? record.data[0] : null) as
+    | { url?: unknown; b64_json?: unknown; media_type?: unknown }
+    | null;
   const url = typeof first?.url === "string" && first.url.trim() ? first.url.trim() : null;
   const b64 = typeof first?.b64_json === "string" && first.b64_json.trim() ? first.b64_json.trim() : null;
+  const mediaType =
+    typeof first?.media_type === "string" && first.media_type.startsWith("image/") ? first.media_type : null;
   const usage = (record.usage && typeof record.usage === "object" ? record.usage : {}) as { cost?: unknown };
-  const cost = finiteNumber(typeof usage.cost === "string" ? Number(usage.cost) : usage.cost);
-  return { url, b64, costUsd: cost != null && cost >= 0 ? cost : null };
+  const cost = usdValue(usage.cost);
+  const costUsd = cost == null ? null : Math.round(cost * (1 + VIDEOROUTER_FEE_RATE) * 1_000_000) / 1_000_000;
+  return { url, b64, mediaType, costUsd };
+}
+
+/** An image's real charge: the header when present, else `usage.cost` plus the fee. */
+export function imageCharge(headers: Headers | null | undefined, data: unknown): number | null {
+  return chargedFromHeaders(headers) ?? imageOutput(data).costUsd;
 }
 
 function sniffImageType(bytes: Uint8Array): string {
@@ -465,19 +541,24 @@ function sniffImageType(bytes: Uint8Array): string {
 }
 
 /** An image sent back as base64 (`b64_json`), as a file. A `data:` prefix is allowed. */
-export function decodeImageBase64(b64: string): DownloadedResult {
+export function decodeImageBase64(b64: string, mediaType?: string | null): DownloadedResult {
   const comma = b64.startsWith("data:") ? b64.indexOf(",") : -1;
   const binary = atob(comma >= 0 ? b64.slice(comma + 1) : b64);
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
-  return { bytes: bytes.buffer, contentType: sniffImageType(bytes) };
+  return { bytes: bytes.buffer, contentType: mediaType || sniffImageType(bytes) };
 }
 
 /**
  * GET /images/{job} → a poll: 200 finished (the same body as the POST), 202 still working, 502
  * failed and not charged. A finished image given as base64 comes back as the file itself.
  */
-export function pollFromImage(httpStatus: number, data: unknown, jobId: string): ProviderPoll {
+export function pollFromImage(
+  httpStatus: number,
+  data: unknown,
+  jobId: string,
+  headers?: Headers | null,
+): ProviderPoll {
   const record = (data && typeof data === "object" ? data : {}) as Record<string, unknown>;
   const host = videoRouterHost(typeof record.id === "string" && record.id ? record.id : jobId);
   if (httpStatus === 502) {
@@ -494,11 +575,12 @@ export function pollFromImage(httpStatus: number, data: unknown, jobId: string):
     return { status: "running", resultUrl: null, costUsd: null, error: null, host, raw: record };
   }
   const out = imageOutput(record);
+  const costUsd = imageCharge(headers, record);
   if (!out.url && !out.b64) {
     return {
       status: "failed",
       resultUrl: null,
-      costUsd: out.costUsd,
+      costUsd,
       error: "VideoRouter finished the image but sent no file",
       host,
       raw: record,
@@ -507,11 +589,11 @@ export function pollFromImage(httpStatus: number, data: unknown, jobId: string):
   return {
     status: "succeeded",
     resultUrl: out.url,
-    costUsd: out.costUsd,
+    costUsd,
     error: null,
     host,
     raw: record,
-    ...(out.url ? {} : { file: decodeImageBase64(out.b64!) }),
+    ...(out.url ? {} : { file: decodeImageBase64(out.b64!, out.mediaType) }),
   };
 }
 
@@ -631,12 +713,14 @@ export async function runVideoRouterImage(
   const record = data as Record<string, unknown>;
   if (res.status === 202) {
     const jobId = handoffJobId(record);
-    if (!jobId) throw new VideoRouterError("VideoRouter returned no job id", 502);
+    if (!jobId) throw new VideoRouterError("VideoRouter returned no job id", 502, { mayHaveCharged: true });
     return { status: "running", jobId, host: videoRouterHost(jobId) };
   }
   const out = imageOutput(record);
   const jobId = typeof record.id === "string" && record.id ? record.id : null;
-  if (!out.url && !out.b64) throw new VideoRouterError("VideoRouter finished the image but sent no file", 502);
+  if (!out.url && !out.b64) {
+    throw new VideoRouterError("VideoRouter finished the image but sent no file", 502, { mayHaveCharged: true });
+  }
   let file: DownloadedResult | null = null;
   if (out.url) {
     // The image is paid for: a failed download keeps the link, and Studio archives it later.
@@ -646,19 +730,23 @@ export async function runVideoRouterImage(
       console.error("videorouter image download", err instanceof Error ? err.name : "unknown");
     }
   } else {
-    file = decodeImageBase64(out.b64!);
+    file = decodeImageBase64(out.b64!, out.mediaType);
   }
   return {
     status: "succeeded",
     jobId,
     file,
     resultUrl: out.url,
-    costUsd: out.costUsd,
+    costUsd: imageCharge(res.headers, record),
     host: videoRouterHost(jobId),
   };
 }
 
-/** One audio output: the response body is the file. There is no job to poll and no charge in the body. */
+/**
+ * One audio output: the response body is the file, and there is no job to poll. The charge is the
+ * `x-llmrouter-cost-usd` header when VideoRouter sends one; without it Studio keeps the quote. A
+ * missing voice is not checked here: VideoRouter's own refusal says what the model needs.
+ */
 export async function runVideoRouterAudio(
   key: string,
   kind: "speech" | "music" | "sfx",
@@ -666,9 +754,6 @@ export async function runVideoRouterAudio(
   settings: ProviderSettings,
   idempotencyKey: string,
 ): Promise<ProviderRun> {
-  if (kind === "speech" && !job.voice?.trim()) {
-    throw new VideoRouterError("Enter a voice for this speech model", 400);
-  }
   const res = await videoRouterSend(key, endpointPath(kind), {
     method: "POST",
     body: JSON.stringify(audioRouterBody(kind, job, settings)),
@@ -678,16 +763,21 @@ export async function runVideoRouterAudio(
   if (!res.ok || contentType.includes("json")) {
     const data = await readJson(res);
     const status = res.ok ? 502 : res.status;
-    throw new VideoRouterError(videoRouterErrorText(data, `VideoRouter returned no audio (${res.status})`), status);
+    // A 2xx with JSON instead of audio was accepted, so it may be billed.
+    throw new VideoRouterError(videoRouterErrorText(data, `VideoRouter returned no audio (${res.status})`), status, {
+      mayHaveCharged: res.ok,
+    });
   }
   const bytes = await res.arrayBuffer();
-  if (bytes.byteLength === 0) throw new VideoRouterError("VideoRouter returned an empty audio file", 502);
+  if (bytes.byteLength === 0) {
+    throw new VideoRouterError("VideoRouter returned an empty audio file", 502, { mayHaveCharged: true });
+  }
   return {
     status: "succeeded",
     jobId: null,
     file: { bytes, contentType: contentType || "audio/mpeg" },
     resultUrl: null,
-    costUsd: null,
+    costUsd: chargedFromHeaders(res.headers),
     host: null,
   };
 }
@@ -699,7 +789,7 @@ async function pollVideoRouterImage(key: string, jobId: string): Promise<Provide
   if (!res.ok && res.status !== 502) {
     throw new VideoRouterError(videoRouterErrorText(data, `VideoRouter request failed (${res.status})`), res.status);
   }
-  return pollFromImage(res.status, data, jobId);
+  return pollFromImage(res.status, data, jobId, res.headers);
 }
 
 /**
@@ -762,6 +852,13 @@ export async function downloadVideoRouterResult(
   throw new VideoRouterError("VideoRouter result redirected too many times", 502);
 }
 
+/**
+ * VideoRouter's model list does not say which image models read reference images, and its price
+ * check does not either, so Image → Image says so plainly before anything is sent.
+ */
+export const IMAGE_REFERENCE_NOTE =
+  "VideoRouter does not list which image models use reference images; this one may ignore them";
+
 export const videoRouterProvider: Provider = {
   id: "videorouter",
   label: PROVIDER_LABELS.videorouter,
@@ -771,13 +868,17 @@ export const videoRouterProvider: Provider = {
   maxCount: VIDEOROUTER_MAX_COUNT,
   billingUrl: VIDEOROUTER_BILLING_URL,
   listModels: async (key) => (await listVideoRouterModels(key)).map(controlsFromVideoRouterModel),
-  quote: async (key, job, settings) =>
-    quoteFromEstimate(
+  quote: async (key, job, settings) => {
+    const kind = await routerKindForJob(key, job);
+    const quote = quoteFromEstimate(
       await videoRouterFetch(key, "/pricing/estimate", {
         method: "POST",
-        body: JSON.stringify(routerBodyFor(await routerKindForJob(key, job), job, settings, { forQuote: true })),
+        body: JSON.stringify(routerBodyFor(kind, job, settings, { forQuote: true })),
       }),
-    ),
+    );
+    if (!quote || kind !== "image" || job.images.length === 0) return quote;
+    return { ...quote, notes: [...quote.notes, IMAGE_REFERENCE_NOTE] };
+  },
   enqueue: (key, job, settings) => enqueueVideoRouterJobs(key, job as ProviderJob, settings),
   answersInline: (job) => job.kind !== "video",
   run: async (key, job, settings, idempotencyKey) => {

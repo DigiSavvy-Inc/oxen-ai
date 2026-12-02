@@ -30,9 +30,18 @@ export function providerDisplayLabel(provider: unknown, host?: string | null): s
   return where && where.toLowerCase() !== label.toLowerCase() ? `${label} · ${where}` : label;
 }
 
-/** A provider's answer about the user's own request. Safe to show them, like OxenApiError. */
+/**
+ * A provider's answer about the user's own request. Safe to show them, like OxenApiError.
+ * `mayHaveCharged` is true when the provider accepted the job (a 2xx) and then sent no usable file,
+ * so the job may be billed; otherwise the provider refused it and nothing was charged.
+ */
 export class ProviderApiError extends Error {
   override name = "ProviderApiError";
+  readonly mayHaveCharged: boolean;
+  constructor(message: string, opts: { mayHaveCharged?: boolean } = {}) {
+    super(message);
+    this.mayHaveCharged = opts.mayHaveCharged === true;
+  }
 }
 
 /** What a provider can make. Chat is Oxen-only and never reaches the generic path. */
@@ -81,12 +90,6 @@ export function partialEnqueueMessage(label: string, made: number, wanted: numbe
   return `${label} took ${made} of ${wanted} ${what}; the rest were not sent${why ? ` (${why})` : ""}. Only the ${made} shown will run and be charged.`;
 }
 
-/** The plain words for an inline run where only some outputs were made; the rest failed uncharged. */
-export function partialRunMessage(label: string, made: number, wanted: number, reason: string): string {
-  const why = reason.trim().replace(/\.$/, "");
-  return `${label} made ${made} of ${wanted}; the rest failed${why ? ` (${why})` : ""}. Only the ${made} shown are charged.`;
-}
-
 /** One poll of a remote job, in Studio's status words (queued, running, succeeded, failed, cancelled). */
 export type ProviderPoll = {
   status: string;
@@ -128,8 +131,11 @@ export type ProviderRun =
 
 const INLINE_PREFIX = "inline-";
 
-/** An inline call with no answer after this long was lost (the Worker stopped), not slow. */
-export const INLINE_LOST_MS = 15 * 60 * 1000;
+/**
+ * An inline call with no answer after this long was lost, not slow. The runner's alarm may run for
+ * 15 minutes, so this waits longer than that before the poll path gives up on the row.
+ */
+export const INLINE_LOST_MS = 20 * 60 * 1000;
 
 /**
  * The job id a row holds while its inline call (`Provider.run`) is in flight; there is no remote
@@ -219,8 +225,9 @@ export interface Provider {
   poll(key: string, jobId: string, context?: { kind?: string | null }): Promise<ProviderPoll>;
   /**
    * True when this job's calls answer in the same request instead of queueing (VideoRouter images
-   * and audio). The route then records one row per output first and calls `run` for each, so a
-   * page closed mid-call still leaves the paid result on record.
+   * and audio). The route records one row per output first and hands the calls to the inline
+   * runner (a Durable Object alarm), which calls `run` for each, so a page closed mid-call cannot
+   * lose the paid result.
    */
   answersInline?(job: ProviderJob): boolean;
   /** One output of an inline job. `idempotencyKey` is unique per output. */

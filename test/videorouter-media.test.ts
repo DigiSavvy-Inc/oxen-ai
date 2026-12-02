@@ -5,7 +5,10 @@ import {
   controlsFromVideoRouterModel,
   decodeImageBase64,
   IMAGE_MAX_WAIT_SEC,
+  IMAGE_REFERENCE_NOTE,
   imageRouterBody,
+  imageSizeFields,
+  imageSizeOptions,
   multiplyQuote,
   pollFromImage,
   quoteFromEstimate,
@@ -37,7 +40,7 @@ function job(partial: Partial<ProviderJob> = {}): ProviderJob {
 const LIST = {
   data: [
     { id: "vid", type: "video", endpoint: "/v1/videos" },
-    { id: "img", type: "image", endpoint: "/v1/images", pricing: { unit: "image", rates: { "1K": 0.04, "2K": 0.08 } } },
+    { id: "img", type: "image", endpoint: "/v1/images", pricing: { unit: "image", rates: { "1K/standard": 0.04, "2K/standard": 0.08 } } },
     { id: "tts", type: "speech", endpoint: "/v1/audio/speech", pricing: { unit: "1m_characters", rates: { "*": 30 } } },
     { id: "song", type: "music", endpoint: "/v1/audio/music", pricing: { unit: "song", rates: { "*": 0.5 } } },
     { id: "boom", type: "sfx", endpoint: "/v1/audio/sfx", pricing: { unit: "second", rates: { "*": 0.02 } } },
@@ -51,10 +54,36 @@ describe("VideoRouter image and audio models", () => {
     expect(studioModelsFromList(LIST).map((model) => model.id)).toEqual(["vid", "img", "tts", "song", "boom"]);
   });
 
-  it("gives image models their rate-card resolutions and audio models no controls", () => {
+  it("gives image models the sizes their rate card prices, and audio models no controls", () => {
     const [, img, tts] = studioModelsFromList(LIST).map(controlsFromVideoRouterModel);
     expect(img).toMatchObject({ kind: "image", unit: "image", resolutions: ["1K", "2K"], references: null, duration: null });
     expect(tts).toMatchObject({ kind: "speech", unit: "1m_characters", resolutions: null, aspectRatios: null });
+  });
+});
+
+describe("image sizes from the rate card", () => {
+  it("offers the resolution before the quality, and pixel sizes whole; nothing else", () => {
+    expect(imageSizeOptions(["*"])).toEqual([]);
+    expect(imageSizeOptions(["4K/standard", "1K/standard", "2K/standard", "2K/hd"])).toEqual(["1K", "2K", "4K"]);
+    expect(imageSizeOptions(["1024x1024/high", "1024x1024/low", "1536x1024/high"])).toEqual([
+      "1024x1024/high",
+      "1024x1024/low",
+      "1536x1024/high",
+    ]);
+    // Unknown shapes are not turned into controls.
+    expect(imageSizeOptions(["standard", "fast/v2"])).toEqual([]);
+  });
+
+  it("never sends a raw rate key: K goes out as resolution, a pixel size as size and quality", () => {
+    expect(imageSizeFields("2K")).toEqual({ resolution: "2K" });
+    expect(imageSizeFields("2K/standard")).toEqual({ resolution: "2K" });
+    expect(imageSizeFields("1024x1024/high")).toEqual({ size: "1024x1024", quality: "high" });
+    expect(imageSizeFields("1024x1024")).toEqual({ size: "1024x1024" });
+    expect(imageSizeFields("")).toEqual({});
+    expect(imageSizeFields("standard")).toEqual({});
+    const body = imageRouterBody(job({ resolution: "1024x1024/high" }), {});
+    expect(body).toMatchObject({ size: "1024x1024", quality: "high" });
+    expect(body).not.toHaveProperty("resolution");
   });
 });
 
@@ -94,6 +123,25 @@ describe("VideoRouter image and audio bodies", () => {
       provider: { allow_fallbacks: false },
     });
   });
+
+  it("sends a length to music and sound effects when one is set, never to speech", () => {
+    expect(audioRouterBody("sfx", job({ durationSecs: 2 }), {})).toEqual({
+      model: "img-model",
+      prompt: "a fox",
+      duration: 2,
+      provider: { allow_fallbacks: false },
+    });
+    expect(audioRouterBody("music", job({ durationSecs: 30 }), {})).toMatchObject({ duration: 30 });
+    expect(audioRouterBody("speech", job({ durationSecs: 30 }), {})).not.toHaveProperty("duration");
+  });
+
+  it("speaks without a voice when none is set (the model's default)", () => {
+    expect(audioRouterBody("speech", job({ prompt: "hi" }), {})).toEqual({
+      model: "img-model",
+      input: "hi",
+      provider: { allow_fallbacks: false },
+    });
+  });
 });
 
 describe("quotes that settle after the job", () => {
@@ -123,21 +171,43 @@ describe("quotes that settle after the job", () => {
     expect(quote?.estimateUsd).toBe(0.003);
     expect(sent[0]).toMatchObject({ model: "tts", input: "Hi there", voice: "nova" });
   });
+
+  it("prices a sound effect for the length the job will ask for", async () => {
+    const sent: Record<string, unknown>[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith("/models")) return Response.json(LIST);
+      sent.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+      return Response.json({ estimated_cost_usd: 0.04, notes: [] });
+    }) as typeof fetch;
+    await videoRouterProvider.quote("llmr_sk_x", job({ kind: "audio", model: "boom", durationSecs: 2 }), {});
+    expect(sent[0]).toMatchObject({ model: "boom", prompt: "a fox", duration: 2 });
+  });
+
+  it("says plainly that an image model may ignore its references", async () => {
+    globalThis.fetch = (async () => Response.json({ estimated_cost_usd: 0.04 })) as typeof fetch;
+    const plain = await videoRouterProvider.quote("llmr_sk_x", job(), {});
+    expect(plain?.notes).toEqual([]);
+    const withRef = await videoRouterProvider.quote("llmr_sk_x", job({ images: ["https://studio.example/a.png"] }), {});
+    expect(withRef?.notes).toEqual([IMAGE_REFERENCE_NOTE]);
+  });
 });
 
 describe("image results", () => {
   it("reads a finished link, a base64 file, a job still working, and a failed job", () => {
-    expect(pollFromImage(200, { data: [{ url: "https://cdn/x.png" }], usage: { cost: 0.041 } }, "fal:1")).toMatchObject({
-      status: "succeeded",
-      resultUrl: "https://cdn/x.png",
-      costUsd: 0.041,
-      host: "fal",
-    });
-    const b64 = pollFromImage(200, { data: [{ b64_json: PNG_B64 }], usage: { cost: "0.02" } }, "fal:1");
+    // The header is the real charge, fee included.
+    const charged = new Headers({ "x-llmrouter-cost-usd": "0.042025" });
+    const linked = pollFromImage(200, { data: [{ url: "https://cdn/x.png" }], usage: { cost: 0.041 } }, "fal:1", charged);
+    expect(linked).toMatchObject({ status: "succeeded", resultUrl: "https://cdn/x.png", costUsd: 0.042025, host: "fal" });
+    // Without it, usage.cost is the price before the 2.5% fee.
+    const b64 = pollFromImage(
+      200,
+      { data: [{ b64_json: PNG_B64, url: null, media_type: "image/webp" }], usage: { cost: "0.02" } },
+      "fal:1",
+    );
     expect(b64.status).toBe("succeeded");
     expect(b64.resultUrl).toBeNull();
-    expect(b64.file?.contentType).toBe("image/png");
-    expect(b64.costUsd).toBe(0.02);
+    expect(b64.file?.contentType).toBe("image/webp");
+    expect(b64.costUsd).toBe(0.0205);
     expect(pollFromImage(202, { id: "fal:1" }, "fal:1").status).toBe("running");
     // 502 is a failed job, and VideoRouter does not charge for it.
     expect(pollFromImage(502, { error: { message: "nsfw" } }, "fal:1")).toMatchObject({
@@ -195,12 +265,15 @@ describe("running an image", () => {
       const headers = new Headers(init?.headers);
       seen.push({ url, auth: headers.get("authorization"), idem: headers.get("idempotency-key") });
       if (url.endsWith("/v1/images")) {
-        return Response.json({ id: "fal:img_1", data: [{ url: "https://cdn.example/out.png" }], usage: { cost: 0.041 } });
+        return Response.json(
+          { id: "fal:img_1", data: [{ url: "https://cdn.example/out.png" }], usage: { cost: 0.041 } },
+          { headers: { "x-llmrouter-cost-usd": "0.042025" } },
+        );
       }
       return new Response(PNG, { headers: { "content-type": "image/png" } });
     }) as typeof fetch;
     const out = await runVideoRouterImage("llmr_sk_x", job(), {}, "row-1");
-    expect(out).toMatchObject({ status: "succeeded", costUsd: 0.041, resultUrl: "https://cdn.example/out.png", host: "fal" });
+    expect(out).toMatchObject({ status: "succeeded", costUsd: 0.042025, resultUrl: "https://cdn.example/out.png", host: "fal" });
     expect(out.status === "succeeded" && out.file?.contentType).toBe("image/png");
     expect(seen[0]).toMatchObject({ auth: "Bearer llmr_sk_x", idem: "row-1" });
     expect(seen[1]).toMatchObject({ url: "https://cdn.example/out.png", auth: null });
@@ -229,12 +302,17 @@ describe("running an image", () => {
   it("passes VideoRouter's own refusal along", async () => {
     globalThis.fetch = (async () =>
       Response.json({ error: { message: "Insufficient balance" } }, { status: 402 })) as typeof fetch;
-    await expect(runVideoRouterImage("llmr_sk_x", job(), {}, "row-1")).rejects.toThrow("Insufficient balance");
+    const refusal = runVideoRouterImage("llmr_sk_x", job(), {}, "row-1");
+    await expect(refusal).rejects.toThrow("Insufficient balance");
+    // A refusal charged nothing; a 2xx with no file may have been billed.
+    await expect(refusal).rejects.toMatchObject({ mayHaveCharged: false });
+    globalThis.fetch = (async () => Response.json({ data: [] })) as typeof fetch;
+    await expect(runVideoRouterImage("llmr_sk_x", job(), {}, "row-1")).rejects.toMatchObject({ mayHaveCharged: true });
   });
 });
 
 describe("running audio", () => {
-  it("keeps the raw bytes and their type; no charge is in the body", async () => {
+  it("keeps the raw bytes and their type, and no charge when there is no charge header", async () => {
     globalThis.fetch = (async () =>
       new Response(new Uint8Array([1, 2, 3]), { headers: { "content-type": "audio/mpeg" } })) as typeof fetch;
     const out = await runVideoRouterAudio("llmr_sk_x", "music", job({ kind: "audio" }), {}, "row-1");
@@ -242,16 +320,27 @@ describe("running audio", () => {
     expect(out.status === "succeeded" && out.file?.bytes.byteLength).toBe(3);
   });
 
-  it("does not send a speech job without a voice", async () => {
-    let calls = 0;
-    globalThis.fetch = (async () => {
-      calls += 1;
-      return new Response(new Uint8Array([1]));
+  it("records the charge header on speech and sound effects", async () => {
+    globalThis.fetch = (async () =>
+      new Response(new Uint8Array([1, 2, 3]), {
+        headers: { "content-type": "audio/mp4", "x-llmrouter-cost-usd": "0.0041" },
+      })) as typeof fetch;
+    const out = await runVideoRouterAudio("llmr_sk_x", "sfx", job({ kind: "audio", durationSecs: 2 }), {}, "row-1");
+    expect(out).toMatchObject({ status: "succeeded", costUsd: 0.0041 });
+    expect(out.status === "succeeded" && out.file?.contentType).toBe("audio/mp4");
+  });
+
+  it("sends a speech job without a voice and passes VideoRouter's refusal along", async () => {
+    const sent: Record<string, unknown>[] = [];
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      sent.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+      return Response.json({ error: { message: "voice is required for this model" } }, { status: 400 });
     }) as typeof fetch;
-    await expect(runVideoRouterAudio("llmr_sk_x", "speech", job({ kind: "audio" }), {}, "row-1")).rejects.toBeInstanceOf(
-      VideoRouterError,
-    );
-    expect(calls).toBe(0);
+    const run = runVideoRouterAudio("llmr_sk_x", "speech", job({ kind: "audio", model: "minimax/speech" }), {}, "row-1");
+    await expect(run).rejects.toBeInstanceOf(VideoRouterError);
+    await expect(run).rejects.toThrow("voice is required for this model");
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).not.toHaveProperty("voice");
   });
 
   it("treats a JSON answer as VideoRouter's error, not as audio", async () => {

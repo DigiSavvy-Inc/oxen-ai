@@ -26,6 +26,8 @@ export type Env = {
   OXEN_BILLING_URL?: string;
   /** SHA-256 (hex) of the QA sign-in secret. Unset means QA sign-in is off. See worker/qa-login.ts. */
   QA_LOGIN_SHA256?: string;
+  /** Durable Object that runs VideoRouter image and audio calls away from the request (#94). */
+  INLINE_RUNNER?: DurableObjectNamespace;
 };
 
 export type UserRow = {

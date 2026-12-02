@@ -10,7 +10,8 @@ const VIDEO_MODES = new Set(["text-to-video", "reference-to-video", "video-to-vi
 const IMAGE_MODES = new Set(["text-to-image", "image-to-image"]);
 const VOICE_MAX = 200;
 const PROMPT_MAX = 20_000;
-const REFS_MAX = 16;
+/** Most reference files one provider job carries. Studio's own cap, not a model's limit. */
+export const PROVIDER_REFS_MAX = 16;
 
 export type ProviderRequestBody = {
   mode?: unknown;
@@ -44,7 +45,7 @@ function links(raw: unknown): string[] {
     .filter((value): value is string => typeof value === "string")
     .map((value) => value.trim())
     .filter(Boolean)
-    .slice(0, REFS_MAX);
+    .slice(0, PROVIDER_REFS_MAX);
 }
 
 function modeKind(mode: string): ProviderKind | null {

@@ -1,5 +1,6 @@
 import { providerDisplayLabel, type ProviderId, type ProviderSettings } from "../../worker/providers/types";
-import { VIDEOROUTER_IMAGE_REFERENCES, type VideoRouterControls } from "../../worker/providers/videorouter";
+import { PROVIDER_REFS_MAX } from "../../worker/providers/job";
+import { imageSizeOptions, VIDEOROUTER_FEE_RATE, type VideoRouterControls } from "../../worker/providers/videorouter";
 import type { GenerationMode, MediaSlot, ModelControls, OxenModel } from "./api";
 
 export { providerDisplayLabel };
@@ -49,19 +50,46 @@ function isAudioModel(controls: Pick<VideoRouterControls, "kind">): boolean {
   return kind === "speech" || kind === "music" || kind === "sfx";
 }
 
-/** Speech models read a voice id, and several have no default, so Studio asks for one. */
-export function providerNeedsVoice(controls: Pick<VideoRouterControls, "kind"> | null | undefined): boolean {
+/** Speech models read a voice id, so the composer shows a Voice field for them. It may stay empty. */
+export function providerTakesVoice(controls: Pick<VideoRouterControls, "kind"> | null | undefined): boolean {
   return controls?.kind === "speech";
 }
 
-/** Why Generate waits on a speech model, or null when it has its voice. */
+/**
+ * Speech models with no default voice. VideoRouter's docs name MiniMax and ElevenLabs; OpenAI,
+ * Gemini, and Kokoro speak without one. Any other refusal for a missing voice comes back on the job
+ * in VideoRouter's own words.
+ */
+const VOICE_REQUIRED = /minimax|eleven[\s_-]?labs/i;
+
+export function providerRequiresVoice(
+  controls: Pick<VideoRouterControls, "kind" | "modelId" | "label"> | null | undefined,
+): boolean {
+  return providerTakesVoice(controls) && VOICE_REQUIRED.test(`${controls?.modelId ?? ""} ${controls?.label ?? ""}`);
+}
+
+/** Why Generate waits on a speech model that needs a voice, or null. */
 export function providerVoiceBlock(
-  controls: Pick<VideoRouterControls, "kind"> | null | undefined,
+  controls: Pick<VideoRouterControls, "kind" | "modelId" | "label"> | null | undefined,
   voice: string,
 ): string | null {
-  return providerNeedsVoice(controls) && !voice.trim()
+  return providerRequiresVoice(controls) && !voice.trim()
     ? "This speech model needs a voice. Enter the voice id next to Count."
     : null;
+}
+
+/**
+ * Music and sound-effect models read a length in seconds. The model list states no range, so the
+ * field is optional: empty sends none and the model's default applies (the quote notes say what).
+ */
+export function providerTakesLength(controls: Pick<VideoRouterControls, "kind"> | null | undefined): boolean {
+  return controls?.kind === "music" || controls?.kind === "sfx";
+}
+
+/** A length worth sending: a positive number of seconds, else undefined (the model's default). */
+export function audioLengthToSend(value: string): number | undefined {
+  const seconds = Number(value.trim());
+  return value.trim() && Number.isFinite(seconds) && seconds > 0 ? seconds : undefined;
 }
 
 /** Dollars and cents; a few cents or less keep a third decimal so $0.013 does not read as $0.01. */
@@ -178,8 +206,8 @@ export function effectiveProvider(
 
 function supportsMode(controls: VideoRouterControls, mode: GenerationMode | null): boolean {
   const kind = controlsKind(controls);
-  // Image models list no capabilities, so each one is offered for both image modes; the quote
-  // says when a model ignores the reference.
+  // Image models list no capabilities, so each one is offered for both image modes. Nothing says
+  // which read references, and the quote says so plainly in Image → Image (IMAGE_REFERENCE_NOTE).
   if (kind === "image") return mode === "text-to-image" || mode === "image-to-image";
   if (kind !== "video") return mode === "text-to-audio";
   switch (mode) {
@@ -262,7 +290,8 @@ export function providerModelControls(controls: VideoRouterControls, mode: Gener
               field: "input_images",
               kind: "image",
               required: true,
-              maxItems: VIDEOROUTER_IMAGE_REFERENCES,
+              // The model list states no limit; this is Studio's own per-job cap.
+              maxItems: PROVIDER_REFS_MAX,
               asArray: true,
             },
           ]
@@ -307,8 +336,8 @@ export function providerModelControls(controls: VideoRouterControls, mode: Gener
   };
 }
 
-/** VideoRouter adds this to every job, on top of the per-second rate. */
-export const VIDEOROUTER_FEE_RATE = 0.025;
+/** VideoRouter adds this to every job, on top of the rate. */
+export { VIDEOROUTER_FEE_RATE };
 
 /**
  * What a model would cost for the current settings, and the settings the figure is for. A video
@@ -325,6 +354,17 @@ export type ModelPrice = {
 
 const round4 = (value: number) => Math.round(value * 10_000) / 10_000;
 
+/** Rates that price something: finite and not negative. A free model ($0) is a price, and sorts first. */
+function pricedRates(rates: VideoRouterControls["rates"] | undefined): [string, number][] {
+  return Object.entries(rates ?? {}).filter(
+    (entry): entry is [string, number] => typeof entry[1] === "number" && Number.isFinite(entry[1]) && entry[1] >= 0,
+  );
+}
+
+function cheapestRate(rates: [string, number][]): [string, number] | undefined {
+  return [...rates].sort((a, b) => a[1] - b[1])[0];
+}
+
 /**
  * A model's price from its own rate card, for the model menu. It uses the duration and resolution
  * set in the composer when the model allows them. A duration outside the model's range is brought
@@ -338,15 +378,17 @@ export function providerModelPrice(
 ): ModelPrice | null {
   const kind = controls.kind ?? "video";
   if (kind !== "video") {
-    const rates = Object.entries(controls.rates ?? {}).filter(
-      (entry): entry is [string, number] => typeof entry[1] === "number" && Number.isFinite(entry[1]) && entry[1] > 0,
-    );
+    const rates = pricedRates(controls.rates);
     if (rates.length === 0) return null;
-    const asked = kind === "image" ? rates.find(([key]) => key === opts.resolution) : undefined;
+    // An image size option (2K, 1024x1024/high) stands for the rate keys it was read from.
+    const sizeOf = (key: string) => (key === "*" ? null : (imageSizeOptions([key])[0] ?? null));
+    const asked =
+      kind === "image" && opts.resolution
+        ? cheapestRate(rates.filter(([key]) => sizeOf(key) === opts.resolution))
+        : undefined;
     const flat = rates.find(([key]) => key === "*");
-    const cheapest = [...rates].sort((a, b) => a[1] - b[1])[0]!;
-    const [key, rate] = asked ?? flat ?? cheapest;
-    const resolution = kind === "image" && key !== "*" ? key : null;
+    const [key, rate] = asked ?? flat ?? cheapestRate(rates)!;
+    const resolution = kind === "image" ? sizeOf(key) : null;
     const count = Math.max(1, Math.floor(opts.count) || 1);
     const fee = 1 + VIDEOROUTER_FEE_RATE;
     switch (controls.unit) {
@@ -361,13 +403,11 @@ export function providerModelPrice(
         return null;
     }
   }
-  const rates = Object.entries(controls.rates ?? {}).filter(
-    (entry): entry is [string, number] => typeof entry[1] === "number" && Number.isFinite(entry[1]) && entry[1] > 0,
-  );
+  const rates = pricedRates(controls.rates);
   if (rates.length === 0) return null;
   const asked = rates.find(([key]) => key === opts.resolution);
   const flat = rates.find(([key]) => key === "*");
-  const cheapest = rates.filter(([key]) => key !== "*").sort((a, b) => a[1] - b[1])[0];
+  const cheapest = cheapestRate(rates.filter(([key]) => key !== "*"));
   const [key, rate] = asked ?? flat ?? cheapest ?? rates[0]!;
   const wanted = typeof opts.duration === "string" ? Number(opts.duration) : opts.duration;
   let seconds = typeof wanted === "number" && Number.isFinite(wanted) && wanted > 0 ? wanted : 5;

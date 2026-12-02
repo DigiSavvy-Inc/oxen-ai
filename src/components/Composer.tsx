@@ -226,6 +226,9 @@ type Props = {
   /** A speech model's voice id; null hides the field (every model but a provider's speech model). */
   voice?: string | null;
   onVoiceChange?: (value: string) => void;
+  /** Seconds of music or sound effect; null hides the field. Empty uses the model's default. */
+  audioLength?: string | null;
+  onAudioLengthChange?: (value: string) => void;
   numGenerations: number;
   onNumGenerationsChange: (value: number) => void;
   generateAudio: boolean;
@@ -2293,11 +2296,28 @@ export function Composer(props: Props) {
               <input
                 className="field"
                 type="text"
-                placeholder="voice id"
+                placeholder="default"
                 aria-label="Voice"
                 value={props.voice}
                 onChange={(e) => props.onVoiceChange?.(e.target.value)}
                 style={{ width: 120 }}
+              />
+            </ToolbarField>
+          ) : null}
+
+          {props.audioLength != null && props.onAudioLengthChange ? (
+            <ToolbarField label="Length (s)">
+              <input
+                className="field"
+                type="number"
+                inputMode="decimal"
+                min={0}
+                step="any"
+                placeholder="default"
+                aria-label="Length in seconds"
+                value={props.audioLength}
+                onChange={(e) => props.onAudioLengthChange?.(e.target.value)}
+                style={{ width: 72 }}
               />
             </ToolbarField>
           ) : null}

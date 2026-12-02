@@ -168,7 +168,9 @@ import {
   providerDisplayLabel,
   providerModelControls,
   providerModelEntries,
-  providerNeedsVoice,
+  providerTakesLength,
+  providerTakesVoice,
+  audioLengthToSend,
   providerVoiceBlock,
   providerModelPrice,
   providerModelPriceLabel,
@@ -350,8 +352,10 @@ export default function App() {
   const [aspectRatio, setAspectRatio] = useState("1:1");
   const [duration, setDuration] = useState("5");
   const [seed, setSeed] = useState("");
-  /** A VideoRouter speech model's voice id (#94). Sent only to speech models. */
+  /** A VideoRouter speech model's voice id (#94). Sent only to speech models; empty uses the model's default. */
   const [voice, setVoice] = useState("");
+  /** Seconds of music or sound effect (#94). Empty sends none, so the model's default applies. */
+  const [audioLength, setAudioLength] = useState("");
   const [numGenerations, setNumGenerations] = useState(1);
   const [generateAudio, setGenerateAudio] = useState(false);
   const [draft, setDraft] = useState(false);
@@ -764,7 +768,8 @@ export default function App() {
   /** The selected model's entry in a provider's own list; null on Oxen. */
   const providerModel =
     activeProvider === "oxen" ? null : (providerModels.find((item) => item.modelId === model) ?? null);
-  const needsVoice = providerNeedsVoice(providerModel);
+  const needsVoice = providerTakesVoice(providerModel);
+  const takesLength = providerTakesLength(providerModel);
   // Image slots depend on the mode (Image → Image needs one), so the controls follow it.
   const providerControlsMode = activeProvider === "oxen" ? null : mode;
   // On a provider with a rate card, the model menu shows each model's price for the duration,
@@ -1892,6 +1897,9 @@ export default function App() {
       num_generations: numGenerations,
     };
     if (needsVoice && voice.trim()) body.voice = voice.trim();
+    // Music and sound effects are priced by length, so the quote carries the one the job will.
+    const lengthSent = takesLength ? audioLengthToSend(audioLength) : undefined;
+    if (lengthSent != null) body.duration = lengthSent;
     if (modeIsVideo(mode)) {
       const sent = durationToSend(duration, controls.duration ?? null);
       if (sent != null && sent !== "") body.duration = sent;
@@ -1920,6 +1928,8 @@ export default function App() {
     generateAudio,
     needsVoice,
     voice,
+    takesLength,
+    audioLength,
     prompt,
   ]);
 
@@ -4265,7 +4275,11 @@ export default function App() {
         if (modelHasFaceSlot("video")) payload.video_roles = videoRoles;
       }
       if (audios.length) payload.audios = audios;
-      if (needsVoice) payload.voice = voice.trim();
+      if (needsVoice && voice.trim()) payload.voice = voice.trim();
+      if (takesLength) {
+        const seconds = audioLengthToSend(audioLength);
+        if (seconds != null) payload.duration = seconds;
+      }
       const projectRun = activeProject && !shareName ? activeProject : null;
       if (projectRun) {
         payload.project_id = projectRun.id;
@@ -4890,6 +4904,8 @@ export default function App() {
             onSeedChange={setSeed}
             voice={needsVoice ? voice : null}
             onVoiceChange={setVoice}
+            audioLength={takesLength ? audioLength : null}
+            onAudioLengthChange={setAudioLength}
             numGenerations={numGenerations}
             onNumGenerationsChange={setNumGenerations}
             generateAudio={generateAudio}
