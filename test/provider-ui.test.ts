@@ -425,3 +425,13 @@ describe("model menu prices for images and audio", () => {
     expect(sorted.map((entry) => entry.id)).toEqual(["boom", "song", "odd"]);
   });
 });
+
+// Image and speech jobs cost fractions of a cent; a rounded "$0.000" would read as free.
+describe("prices under a cent", () => {
+  it("keeps two meaningful figures", () => {
+    expect(quoteLabel({ estimateUsd: 0.000207, maxUsd: 0.000207 })).toBe("about $0.00021");
+    expect(quoteLabel({ estimateUsd: 0.000028, maxUsd: 0.000028 })).toBe("about $0.000028");
+    expect(quoteLabel({ estimateUsd: 0.0037, maxUsd: 0.0037 })).toBe("about $0.0037");
+    expect(quoteLabel({ estimateUsd: 0.013061, maxUsd: 0.013061 })).toBe("about $0.013");
+  });
+});

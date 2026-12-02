@@ -92,9 +92,17 @@ export function audioLengthToSend(value: string): number | undefined {
   return value.trim() && Number.isFinite(seconds) && seconds > 0 ? seconds : undefined;
 }
 
-/** Dollars and cents; a few cents or less keep a third decimal so $0.013 does not read as $0.01. */
+/**
+ * Dollars and cents; a few cents or less keep a third decimal so $0.013 does not read as $0.01.
+ * Under a cent, two figures that mean something, so $0.0002 does not read as $0.000 or free.
+ */
 function usd(amount: number): string {
-  return `$${amount.toFixed(Math.abs(amount) < 0.1 && amount !== 0 ? 3 : 2)}`;
+  const size = Math.abs(amount);
+  if (size > 0 && size < 0.00995) {
+    const digits = Math.min(8, 1 - Math.floor(Math.log10(size)));
+    return `$${amount.toFixed(digits)}`;
+  }
+  return `$${amount.toFixed(size < 0.1 && amount !== 0 ? 3 : 2)}`;
 }
 
 /**
@@ -352,7 +360,8 @@ export type ModelPrice = {
   count?: number;
 };
 
-const round4 = (value: number) => Math.round(value * 10_000) / 10_000;
+/** Image and audio prices run well under a cent, so keep millionths of a dollar. */
+const round4 = (value: number) => Math.round(value * 1_000_000) / 1_000_000;
 
 /** Rates that price something: finite and not negative. A free model ($0) is a price, and sorts first. */
 function pricedRates(rates: VideoRouterControls["rates"] | undefined): [string, number][] {

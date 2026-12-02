@@ -433,7 +433,7 @@ export function quoteFromEstimate(data: unknown): ProviderQuote | null {
 /** The quote for `count` separate jobs. */
 export function multiplyQuote(quote: ProviderQuote, count: number): ProviderQuote {
   const n = Math.max(1, Math.floor(count));
-  const round = (value: number | null) => (value == null ? null : Math.round(value * n * 10_000) / 10_000);
+  const round = (value: number | null) => (value == null ? null : Math.round(value * n * 1_000_000) / 1_000_000);
   return { estimateUsd: round(quote.estimateUsd), maxUsd: round(quote.maxUsd), notes: quote.notes };
 }
 
