@@ -204,7 +204,7 @@ import {
   updateStyle,
 } from "./projects";
 import { acceptComposerDefaults, acceptComposerDraft } from "./project-draft";
-import { hostFromParams, mergeStudioHost, parseJobParams } from "./job-record";
+import { hostFromParams, mergeStudioCost, mergeStudioHost, parseJobParams } from "./job-record";
 import { acceptBasePrompt, acceptJobCost, acceptJobRefs, listProjectJobs, loadProjectSpend } from "./project-jobs";
 import { acceptAppliedLooks, acceptLookGroup, acceptLookIds, looksFromParams } from "./looks";
 import {
@@ -265,14 +265,20 @@ import {
   acceptProviderId,
   acceptProviderSettings,
   getProvider,
+  inlineJobId,
   partialEnqueueMessage,
+  partialRunMessage,
   ProviderApiError,
   ProviderPartialEnqueue,
   rowProviderId,
+  type DownloadedResult,
   type Provider,
   type ProviderEnqueued,
   type ProviderId,
+  type ProviderJob,
   type ProviderQuote,
+  type ProviderRun,
+  type ProviderSettings,
 } from "./providers";
 import {
   clearProviderKey,
@@ -1040,7 +1046,17 @@ async function persistProviderResult(
   apiKey: string,
   resultUrl: string,
 ): Promise<{ resultKey: string; thumbKey: string | null; oxenUrl: string }> {
-  const { bytes, contentType } = await provider.download(apiKey, resultUrl);
+  const stored = await archiveProviderFile(env, userId, await provider.download(apiKey, resultUrl));
+  return { ...stored, oxenUrl: resultUrl };
+}
+
+/** Archives a finished file (and a thumbnail) in the user's R2. */
+async function archiveProviderFile(
+  env: Env,
+  userId: string,
+  file: DownloadedResult,
+): Promise<{ resultKey: string; thumbKey: string | null }> {
+  const { bytes, contentType } = file;
   const { key } = await putMediaObject(env.MEDIA, bytes, contentType, `u/${userId}/results`);
   let thumbKey: string | null = null;
   const thumb = await createImageThumbnail(env.IMAGES, bytes, contentType);
@@ -1053,7 +1069,7 @@ async function persistProviderResult(
     );
     thumbKey = stored.key;
   }
-  return { resultKey: key, thumbKey, oxenUrl: resultUrl };
+  return { resultKey: key, thumbKey };
 }
 
 async function writeGenerationRow(
@@ -1146,28 +1162,33 @@ async function syncGenerationRow(
   // The key is read only when this row may call its provider (a poll, or archiving a result).
   const apiKey = needsPoll || options.persistMissing ? await keyFor(provider.id) : null;
 
+  let remoteFile: DownloadedResult | null = null;
   if (apiKey && needsPoll) {
     try {
-      const remote = await provider.poll(apiKey, row.oxen_generation_id);
-      remotePayload = remote.raw ?? null;
-      remoteHost = remote.host ?? null;
+      const remote = await provider.poll(apiKey, row.oxen_generation_id, { kind: row.media_type });
       resetPollFailures(row.id);
-      status = remote.status || status;
-      resultUrl = remote.resultUrl ?? resultUrl;
-      enqueuedAt = remote.enqueuedAt ?? null;
-      startedAt = remote.startedAt ?? null;
-      etaSeconds = remote.etaSeconds ?? null;
-      progress = remote.progress ?? null;
-      if (remote.costUsd != null && remote.costUsd !== actualCostUsd) {
-        actualCostUsd = remote.costUsd;
-        costChanged = true;
+      // An inline call still in flight owns the row; writing it here could undo its result.
+      if (!remote.unchanged) {
+        remotePayload = remote.raw ?? null;
+        remoteFile = remote.file ?? null;
+        remoteHost = remote.host ?? null;
+        status = remote.status || status;
+        resultUrl = remote.resultUrl ?? resultUrl;
+        enqueuedAt = remote.enqueuedAt ?? null;
+        startedAt = remote.startedAt ?? null;
+        etaSeconds = remote.etaSeconds ?? null;
+        progress = remote.progress ?? null;
+        if (remote.costUsd != null && remote.costUsd !== actualCostUsd) {
+          actualCostUsd = remote.costUsd;
+          costChanged = true;
+        }
+        if (status === "failed") {
+          errorMessage = remote.error ?? errorMessage ?? `${provider.label} generation failed`;
+        } else {
+          errorMessage = remote.error;
+        }
+        dirty = true;
       }
-      if (status === "failed") {
-        errorMessage = remote.error ?? errorMessage ?? `${provider.label} generation failed`;
-      } else {
-        errorMessage = remote.error;
-      }
-      dirty = true;
     } catch (err) {
       console.error("poll error", err);
       const failures = notePollFailure(row.id);
@@ -1175,6 +1196,19 @@ async function syncGenerationRow(
         errorMessage = pollErrorMessage(err);
         dirty = true;
       }
+    }
+  }
+
+  // A provider that sent the file itself (a base64 image) is archived now; there is no link to
+  // fetch it from later. If this fails, the row stays without a file and the next poll asks again.
+  if (remoteFile && status === "succeeded" && !resultKey) {
+    try {
+      const stored = await archiveProviderFile(env, userId, remoteFile);
+      resultKey = stored.resultKey;
+      thumbKey = stored.thumbKey ?? thumbKey;
+      dirty = true;
+    } catch (err) {
+      console.error("result persist error", err);
     }
   }
 
@@ -2718,6 +2752,171 @@ app.post("/api/providers/:id/quote", async (c) => {
   return c.json({ quote: quote ? { ...multiplyQuote(quote, job.count), count: job.count } : null });
 });
 
+/** Records one finished (or handed-off) inline output on its row, archiving the file in R2. */
+async function recordInlineRun(env: Env, userId: string, id: string, out: ProviderRun): Promise<void> {
+  const row = await env.DB.prepare(`SELECT params_json FROM generations WHERE id = ? AND user_id = ?`)
+    .bind(id, userId)
+    .first<{ params_json: string | null }>();
+  const params = (out.host ? mergeStudioHost(row?.params_json, out.host) : null) ?? row?.params_json ?? null;
+  const now = Math.floor(Date.now() / 1000);
+  if (out.status !== "succeeded") {
+    // Handed off: the poll path follows the job id from here.
+    await env.DB.prepare(
+      `UPDATE generations SET oxen_generation_id = ?, status = ?, params_json = ?, updated_at = ? WHERE id = ? AND user_id = ?`,
+    )
+      .bind(out.jobId, out.status, params, now, id, userId)
+      .run();
+    return;
+  }
+  let resultKey: string | null = null;
+  let thumbKey: string | null = null;
+  if (out.file) {
+    try {
+      ({ resultKey, thumbKey } = await archiveProviderFile(env, userId, out.file));
+    } catch (err) {
+      // A link can still be archived later; bytes with no link cannot.
+      if (!out.resultUrl) throw err;
+      console.error("result persist error", err);
+    }
+  }
+  await env.DB.prepare(
+    `UPDATE generations SET oxen_generation_id = COALESCE(?, oxen_generation_id), status = 'succeeded', result_url = ?, result_key = ?, thumb_key = ?, error_message = NULL, actual_cost_usd = ?, params_json = ?, updated_at = ? WHERE id = ? AND user_id = ?`,
+  )
+    .bind(out.jobId, out.resultUrl, resultKey, thumbKey, out.costUsd, params, now, id, userId)
+    .run();
+}
+
+/**
+ * Runs every output of an inline job side by side. A call the provider refused or failed made
+ * nothing and charged nothing, so its row is removed. A call with no answer at all (network, a
+ * timeout) may have run, so its row stays as failed and says so.
+ */
+async function settleInlineOutputs(
+  env: Env,
+  userId: string,
+  label: string,
+  ids: readonly string[],
+  runOne: (id: string) => Promise<ProviderRun>,
+): Promise<{ dropped: Set<string>; firstError: ProviderApiError | null }> {
+  const dropped = new Set<string>();
+  let firstError: ProviderApiError | null = null;
+  const fail = (id: string, message: string) =>
+    writeGenerationRow(env, {
+      id,
+      status: "failed",
+      resultUrl: null,
+      resultKey: null,
+      thumbKey: null,
+      errorMessage: message,
+      updatedAt: Math.floor(Date.now() / 1000),
+    });
+  await Promise.all(
+    ids.map(async (id) => {
+      let out: ProviderRun;
+      try {
+        out = await runOne(id);
+      } catch (err) {
+        if (err instanceof ProviderApiError) {
+          dropped.add(id);
+          firstError ??= err;
+          await env.DB.prepare(`DELETE FROM generations WHERE id = ? AND user_id = ?`).bind(id, userId).run();
+        } else {
+          console.error("inline run error", err instanceof Error ? err.name : "unknown");
+          await fail(id, `${label} did not answer, so Studio cannot tell whether this job ran. Check your ${label} balance before trying again.`);
+        }
+        return;
+      }
+      try {
+        await recordInlineRun(env, userId, id, out);
+      } catch (err) {
+        console.error("inline record error", err instanceof Error ? err.name : "unknown");
+        await fail(id, `${label} made this file, but Studio could not save it.`);
+      }
+    }),
+  );
+  return { dropped, firstError };
+}
+
+/**
+ * A job whose calls answer in the same request (VideoRouter images and audio; Oxen stays on its
+ * queue). One row per output is recorded first, holding a placeholder job id, so the job is on
+ * record before anything is paid. The calls and the R2 copies then run as one task handed to
+ * waitUntil: if the page goes away mid-call, the Worker keeps going (about 30 seconds) and still
+ * saves what was paid for. Images hand slower work off to a job id well inside that; a row whose
+ * call never finished is marked lost by the poll path (INLINE_LOST_MS).
+ */
+async function generateInline(
+  c: StudioContext,
+  userId: string,
+  provider: Provider,
+  apiKey: string,
+  settings: ProviderSettings,
+  job: ProviderJob,
+  plan: {
+    wanted: number;
+    insertRow: (id: string, jobId: string, status: string, host: string | null, paramsJson: string) => Promise<string>;
+    paramsFor: (made: number) => string;
+    costFor: (made: number) => { total: ProviderQuote | null; cost: number | null; max: number | null };
+  },
+) {
+  const run = provider.run!.bind(provider);
+  const paramsJson = plan.paramsFor(plan.wanted);
+  const ids: string[] = [];
+  for (let index = 0; index < plan.wanted; index += 1) {
+    const id = crypto.randomUUID();
+    await plan.insertRow(id, inlineJobId(), "running", null, paramsJson);
+    ids.push(id);
+  }
+  const work = settleInlineOutputs(c.env, userId, provider.label, ids, (id) =>
+    // The row id is the output's Idempotency-Key: one key per output, never shared.
+    run(apiKey, { ...job, count: 1 }, settings, id),
+  ).then(async (outcome) => {
+    const kept = ids.filter((id) => !outcome.dropped.has(id));
+    if (outcome.dropped.size > 0 && kept.length > 0) {
+      // The batch estimate covers only the outputs that were made.
+      const { cost, max } = plan.costFor(kept.length);
+      for (const id of kept) {
+        const row = await c.env.DB.prepare(`SELECT params_json FROM generations WHERE id = ? AND user_id = ?`)
+          .bind(id, userId)
+          .first<{ params_json: string | null }>();
+        const merged = mergeStudioCost(row?.params_json, cost, max);
+        if (merged) {
+          await c.env.DB.prepare(`UPDATE generations SET params_json = ? WHERE id = ? AND user_id = ?`)
+            .bind(merged, id, userId)
+            .run();
+        }
+      }
+    }
+    return { ...outcome, kept };
+  });
+  try {
+    c.executionCtx.waitUntil(work.catch(() => undefined));
+  } catch {
+    /* unit tests call app.request without an execution context */
+  }
+  const { kept, dropped, firstError } = await work;
+  if (kept.length === 0) {
+    throw firstError ?? new HTTPException(502, { message: `${provider.label} made nothing` });
+  }
+  const placeholders = kept.map(() => "?").join(", ");
+  const rows = await c.env.DB.prepare(`SELECT * FROM generations WHERE user_id = ? AND id IN (${placeholders})`)
+    .bind(userId, ...kept)
+    .all<GenerationRow>();
+  const byId = new Map((rows.results ?? []).map((row) => [row.id, row]));
+  const noKey: ProviderKeyFor = async () => null;
+  const generations = await Promise.all(
+    kept
+      .map((id) => byId.get(id))
+      .filter((row): row is GenerationRow => Boolean(row))
+      .map((row) => syncGenerationRow(c.env, userId, noKey, row, { persistMissing: false, pollActive: false })),
+  );
+  const warning =
+    dropped.size > 0
+      ? partialRunMessage(provider.label, kept.length, plan.wanted, firstError?.message ?? "")
+      : null;
+  return c.json({ generations, quote: plan.costFor(kept.length).total, ...(warning ? { warning } : {}) });
+}
+
 /**
  * /api/generate for every provider but Oxen. References go out as signed Studio https links, the
  * free quote is recorded with the rows, and a count above 1 is that many separate jobs in one batch.
@@ -2804,19 +3003,6 @@ async function generateWithProvider(
     });
   }
 
-  let enqueued: ProviderEnqueued[];
-  let warning: string | null = null;
-  try {
-    enqueued = await provider.enqueue(apiKey, job, settings);
-  } catch (err) {
-    if (!(err instanceof ProviderPartialEnqueue)) throw err;
-    // Some jobs exist (and may be charged); record them, and say the rest were not sent.
-    enqueued = err.created;
-    warning = partialEnqueueMessage(provider.label, err.created.length, err.wanted, err.reason);
-  }
-  const now = Math.floor(Date.now() / 1000);
-  const batchId = crypto.randomUUID();
-  const profileId = await requestProfile(c, user);
   const studioRecord: Record<string, unknown> = {};
   const appliedLooks = acceptAppliedLooks(body.looks);
   if (appliedLooks.length > 0) studioRecord.studio_looks = appliedLooks;
@@ -2828,28 +3014,65 @@ async function generateWithProvider(
     const refs = acceptJobRefs(user.id, body.refs);
     if (refs.length > 0) studioRecord.studio_refs = refs;
   }
-  // The estimate for the jobs actually created, as the composer would have shown it.
-  const total = quote ? multiplyQuote(quote, enqueued.length) : null;
-  const cost = total?.estimateUsd ?? acceptJobCost(body.estimated_cost);
-  if (cost != null) studioRecord.studio_cost = cost;
-  if (total) studioRecord.studio_cost_max = total.maxUsd;
-  const paramsJson = generationParamsForStorage({ ...providerJobRecord(job), ...studioRecord }, false);
+  // The estimate for the jobs actually made, as the composer would have shown it. A quote with no
+  // price (settled after the job) records none; the real charge is recorded when it is known.
+  const costFor = (made: number) => {
+    const total = quote ? multiplyQuote(quote, made) : null;
+    const cost = total?.estimateUsd ?? acceptJobCost(body.estimated_cost);
+    return { total, cost, max: total?.maxUsd ?? null };
+  };
+  const paramsFor = (made: number) => {
+    const { cost, max } = costFor(made);
+    const record: Record<string, unknown> = { ...studioRecord };
+    if (cost != null) record.studio_cost = cost;
+    if (max != null) record.studio_cost_max = max;
+    return generationParamsForStorage({ ...providerJobRecord(job), ...record }, false);
+  };
   const media = MODE_META[mode as Exclude<GenerationMode, "chat">].mediaType;
+  const now = Math.floor(Date.now() / 1000);
+  const batchId = crypto.randomUUID();
+  const profileId = await requestProfile(c, user);
 
-  const saved = [];
-  for (const gen of enqueued) {
-    const id = crypto.randomUUID();
+  const insertRow = async (id: string, jobId: string, status: string, host: string | null, paramsJson: string) => {
     // `oxen_generation_id` is the remote job id for every provider (migrations/0035_providers.sql).
-    const host = gen.host?.trim() || null;
     const rowParams = (host ? mergeStudioHost(paramsJson, host) : null) ?? paramsJson;
     await c.env.DB.prepare(
       `INSERT INTO generations
         (id, user_id, oxen_generation_id, provider, mode, model, prompt, status, media_type, params_json, batch_id, project_id, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
-      .bind(id, user.id, gen.jobId, provider.id, mode, job.model, job.prompt, gen.status, media, rowParams, batchId, projectId, now, now)
+      .bind(id, user.id, jobId, provider.id, mode, job.model, job.prompt, status, media, rowParams, batchId, projectId, now, now)
       .run();
     await stampGenerationProfile(c.env.DB, user.id, id, profileId);
+    return rowParams;
+  };
+
+  if (provider.answersInline?.(job) && provider.run) {
+    return generateInline(c, user.id, provider, apiKey, settings, job, {
+      wanted: job.count,
+      insertRow,
+      paramsFor,
+      costFor,
+    });
+  }
+
+  let enqueued: ProviderEnqueued[];
+  let warning: string | null = null;
+  try {
+    enqueued = await provider.enqueue(apiKey, job, settings);
+  } catch (err) {
+    if (!(err instanceof ProviderPartialEnqueue)) throw err;
+    // Some jobs exist (and may be charged); record them, and say the rest were not sent.
+    enqueued = err.created;
+    warning = partialEnqueueMessage(provider.label, err.created.length, err.wanted, err.reason);
+  }
+  const { total } = costFor(enqueued.length);
+  const paramsJson = paramsFor(enqueued.length);
+
+  const saved = [];
+  for (const gen of enqueued) {
+    const id = crypto.randomUUID();
+    const rowParams = await insertRow(id, gen.jobId, gen.status, gen.host?.trim() || null, paramsJson);
     saved.push({
       id,
       oxenGenerationId: gen.jobId,

@@ -167,7 +167,7 @@ describe("/api/generate on VideoRouter", () => {
     expect(JSON.parse(String(row.params_json))).toMatchObject({ studio_host: "toapis" });
   });
 
-  it("a full run has no warning", async () => {
+  it("a full run has no warning (video)", async () => {
     const { env } = await setup();
     let posts = 0;
     globalThis.fetch = (async (input: RequestInfo | URL) => {
@@ -182,5 +182,204 @@ describe("/api/generate on VideoRouter", () => {
     const body = (await res.json()) as { generations: unknown[]; warning?: string };
     expect(body.generations).toHaveLength(2);
     expect(body.warning).toBeUndefined();
+  });
+});
+
+// Images and audio (#94) answer in the same request. Every row is on record before the call is
+// paid for, the file lands in the user's R2, and the real charge is kept when VideoRouter says it.
+
+function post(env: Env, body: Record<string, unknown>) {
+  return app.request(
+    `${ORIGIN}/api/generate`,
+    {
+      method: "POST",
+      headers: { Cookie: `${SESSION_COOKIE}=${SESSION}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ provider: "videorouter", ...body }),
+    },
+    env,
+  );
+}
+
+const PNG_B64 = btoa(String.fromCharCode(0x89, 0x50, 0x4e, 0x47, 1, 2, 3));
+const IMAGE_QUOTE = { estimated_cost_usd: 0.04, max_cost_usd: 0.04, request_check: { accepted: true } };
+
+type GenJson = {
+  id: string;
+  status: string;
+  resultKey: string | null;
+  actualCostUsd: number | null;
+  oxenGenerationId: string;
+};
+
+async function setupWithMedia() {
+  const { db, raw } = openDb();
+  await saveProviderKey(db, USER, "videorouter", "llmr_sk_test", TEST_SECRET);
+  const media = createMockR2();
+  const env: Env = createEnv({ DB: db, MEDIA: media.bucket, GITHUB_ADMINS: String(GITHUB_ID) });
+  return { env, raw, store: media.store };
+}
+
+describe("/api/generate for VideoRouter images and audio", () => {
+  it("saves a finished image to R2 with its real charge", async () => {
+    const { env, raw, store } = await setupWithMedia();
+    const keys: (string | null)[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/pricing/estimate")) return Response.json(IMAGE_QUOTE);
+      if (url.endsWith("/v1/images")) {
+        keys.push(new Headers(init?.headers).get("idempotency-key"));
+        return Response.json({ id: "fal:img_1", data: [{ b64_json: PNG_B64 }], usage: { cost: 0.0461 } });
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    }) as typeof fetch;
+
+    const res = await post(env, { mode: "text-to-image", model: "img", prompt: "a fox", num_generations: 2 });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { generations: GenJson[]; quote: { estimateUsd: number } };
+    expect(body.generations).toHaveLength(2);
+    for (const gen of body.generations) {
+      expect(gen).toMatchObject({ status: "succeeded", actualCostUsd: 0.0461, oxenGenerationId: "fal:img_1" });
+      expect(gen.resultKey).toMatch(/^u\/u1\/results\//);
+    }
+    // One Idempotency-Key per output, never shared.
+    expect(new Set(keys).size).toBe(2);
+    expect(body.quote.estimateUsd).toBeCloseTo(0.08, 4);
+    expect([...store.keys()].filter((key) => key.includes("/results/"))).toHaveLength(2);
+    const rows = raw.prepare(`SELECT batch_id, media_type, params_json FROM generations`).all() as Row[];
+    expect(new Set(rows.map((row) => row.batch_id)).size).toBe(1);
+    expect(rows.every((row) => row.media_type === "image")).toBe(true);
+    expect(JSON.parse(String(rows[0]!.params_json))).toMatchObject({ studio_cost: 0.08 });
+  });
+
+  it("follows a slow image on the poll path after the handoff", async () => {
+    const { env, raw } = await setupWithMedia();
+    let polled = false;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/pricing/estimate")) return Response.json(IMAGE_QUOTE);
+      if (url.endsWith("/v1/images")) return Response.json({ id: "fal:img_9", status: "processing" }, { status: 202 });
+      if (url.endsWith("/v1/images/fal%3Aimg_9")) {
+        polled = true;
+        return Response.json({ id: "fal:img_9", data: [{ b64_json: PNG_B64 }], usage: { cost: 0.05 } });
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    }) as typeof fetch;
+
+    const res = await post(env, { mode: "text-to-image", model: "img", prompt: "a fox" });
+    const [gen] = ((await res.json()) as { generations: GenJson[] }).generations;
+    expect(gen).toMatchObject({ status: "running", oxenGenerationId: "fal:img_9" });
+
+    const poll = await app.request(
+      `${ORIGIN}/api/generations/${gen!.id}`,
+      { headers: { Cookie: `${SESSION_COOKIE}=${SESSION}` } },
+      env,
+    );
+    const after = ((await poll.json()) as { generation: GenJson }).generation;
+    expect(polled).toBe(true);
+    expect(after).toMatchObject({ status: "succeeded", actualCostUsd: 0.05 });
+    expect(after.resultKey).toMatch(/^u\/u1\/results\//);
+    expect(raw.prepare(`SELECT result_key FROM generations`).get()).toMatchObject({ result_key: after.resultKey });
+  });
+
+  it("runs a speech job with its voice and keeps the quote as the estimate", async () => {
+    const { env, raw } = await setupWithMedia();
+    const sent: Record<string, unknown>[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/models")) {
+        return Response.json({ data: [{ id: "tts", type: "speech", endpoint: "/v1/audio/speech" }] });
+      }
+      if (url.endsWith("/pricing/estimate")) return Response.json({ estimated_cost_usd: 0.002 });
+      if (url.endsWith("/v1/audio/speech")) {
+        sent.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+        return new Response(new Uint8Array([1, 2, 3]), { headers: { "content-type": "audio/mpeg" } });
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    }) as typeof fetch;
+
+    const res = await post(env, { mode: "text-to-audio", model: "tts", prompt: "Hello", voice: "nova" });
+    expect(res.status).toBe(200);
+    const [gen] = ((await res.json()) as { generations: GenJson[] }).generations;
+    expect(gen).toMatchObject({ status: "succeeded", actualCostUsd: null });
+    expect(sent[0]).toMatchObject({ model: "tts", input: "Hello", voice: "nova" });
+    const row = raw.prepare(`SELECT media_type, params_json FROM generations`).get() as Row;
+    expect(row.media_type).toBe("audio");
+    expect(JSON.parse(String(row.params_json))).toMatchObject({ studio_cost: 0.002, voice: "nova" });
+  });
+
+  it("runs a job priced only after it finishes, with no estimate on record", async () => {
+    const { env, raw } = await setupWithMedia();
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/pricing/estimate")) {
+        return Response.json({ estimated_cost_usd: null, notes: "Token-billed; settled at cost" });
+      }
+      return Response.json({ data: [{ b64_json: PNG_B64 }], usage: { cost: 0.0123 } });
+    }) as typeof fetch;
+
+    const res = await post(env, { mode: "text-to-image", model: "img", prompt: "a fox" });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { generations: GenJson[]; quote: { estimateUsd: number | null } };
+    expect(body.quote.estimateUsd).toBeNull();
+    expect(body.generations[0]).toMatchObject({ status: "succeeded", actualCostUsd: 0.0123 });
+    const params = JSON.parse(String((raw.prepare(`SELECT params_json FROM generations`).get() as Row).params_json));
+    expect(params).not.toHaveProperty("studio_cost");
+  });
+
+  it("keeps the outputs that were made, drops the refused ones, and prices only what was made", async () => {
+    const { env, raw } = await setupWithMedia();
+    let posts = 0;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/pricing/estimate")) return Response.json(IMAGE_QUOTE);
+      posts += 1;
+      if (posts === 2) return Response.json({ error: { message: "Insufficient balance" } }, { status: 402 });
+      return Response.json({ data: [{ b64_json: PNG_B64 }], usage: { cost: 0.04 } });
+    }) as typeof fetch;
+
+    const res = await post(env, { mode: "text-to-image", model: "img", prompt: "a fox", num_generations: 3 });
+    const body = (await res.json()) as { generations: GenJson[]; warning?: string; quote: { estimateUsd: number } };
+    expect(body.generations).toHaveLength(2);
+    expect(body.warning).toBe(
+      "VideoRouter made 2 of 3; the rest failed (Insufficient balance). Only the 2 shown are charged.",
+    );
+    expect(body.quote.estimateUsd).toBeCloseTo(0.08, 4);
+    const rows = raw.prepare(`SELECT params_json FROM generations`).all() as Row[];
+    expect(rows).toHaveLength(2);
+    for (const row of rows) expect(JSON.parse(String(row.params_json)).studio_cost).toBeCloseTo(0.08, 4);
+  });
+
+  it("says why and keeps nothing when every output is refused", async () => {
+    const { env, raw } = await setupWithMedia();
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      if (String(input).endsWith("/pricing/estimate")) return Response.json(IMAGE_QUOTE);
+      return Response.json({ error: { message: "Insufficient balance" } }, { status: 402 });
+    }) as typeof fetch;
+
+    const res = await post(env, { mode: "text-to-image", model: "img", prompt: "a fox" });
+    expect(res.status).toBe(502);
+    expect(((await res.json()) as { error: string }).error).toBe("Insufficient balance");
+    expect(raw.prepare(`SELECT COUNT(*) AS n FROM generations`).get()).toEqual({ n: 0 });
+  });
+
+  it("keeps a row that got no answer at all, and says it may have run", async () => {
+    const { env, raw } = await setupWithMedia();
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      if (String(input).endsWith("/pricing/estimate")) return Response.json(IMAGE_QUOTE);
+      throw new TypeError("network down");
+    }) as typeof fetch;
+
+    const res = await post(env, { mode: "text-to-image", model: "img", prompt: "a fox" });
+    expect(res.status).toBe(200);
+    const row = raw.prepare(`SELECT status, error_message FROM generations`).get() as Row;
+    expect(row.status).toBe("failed");
+    expect(String(row.error_message)).toContain("cannot tell whether this job ran");
+  });
+
+  it("needs an image in Image → Image", async () => {
+    const { env } = await setupWithMedia();
+    const res = await post(env, { mode: "image-to-image", model: "img", prompt: "a fox" });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: string }).error).toBe("Add an image for this mode");
   });
 });

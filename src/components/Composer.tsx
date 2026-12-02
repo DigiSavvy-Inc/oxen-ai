@@ -223,6 +223,9 @@ type Props = {
   onDurationChange: (value: string) => void;
   seed: string;
   onSeedChange: (value: string) => void;
+  /** A speech model's voice id; null hides the field (every model but a provider's speech model). */
+  voice?: string | null;
+  onVoiceChange?: (value: string) => void;
   numGenerations: number;
   onNumGenerationsChange: (value: number) => void;
   generateAudio: boolean;
@@ -315,7 +318,7 @@ type Props = {
   nameHovers?: NameHover[];
   /** Take counts that were reduced, or names that were left off the send. */
   nameNotice?: string | null;
-  /** Who runs this job. Oxen unless the user picked another provider for a video mode. */
+  /** Who runs this job. Oxen unless the user picked another provider for this mode (never chat). */
   provider?: ProviderId;
   /** Providers to pick from. The switch shows only with two or more. */
   providerChoices?: ProviderSummary[];
@@ -2284,6 +2287,20 @@ export function Composer(props: Props) {
               ))}
             </select>
           </ToolbarField>
+
+          {props.voice != null && props.onVoiceChange ? (
+            <ToolbarField label="Voice">
+              <input
+                className="field"
+                type="text"
+                placeholder="voice id"
+                aria-label="Voice"
+                value={props.voice}
+                onChange={(e) => props.onVoiceChange?.(e.target.value)}
+                style={{ width: 120 }}
+              />
+            </ToolbarField>
+          ) : null}
 
           {props.controls?.seed !== false ? (
             <ToolbarField label="Seed">

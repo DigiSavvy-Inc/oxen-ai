@@ -1,5 +1,5 @@
 import { providerDisplayLabel, type ProviderId, type ProviderSettings } from "../../worker/providers/types";
-import type { VideoRouterControls } from "../../worker/providers/videorouter";
+import { VIDEOROUTER_IMAGE_REFERENCES, type VideoRouterControls } from "../../worker/providers/videorouter";
 import type { GenerationMode, MediaSlot, ModelControls, OxenModel } from "./api";
 
 export { providerDisplayLabel };
@@ -20,13 +20,49 @@ export type ProviderSummary = {
 };
 
 export type ProviderQuote = {
-  estimateUsd: number;
-  maxUsd: number;
+  /** Null when the price is only known after the job (token-billed or settled at cost). */
+  estimateUsd: number | null;
+  maxUsd: number | null;
   notes: string[];
   count?: number;
 };
 
 const VIDEO_MODES: GenerationMode[] = ["text-to-video", "reference-to-video", "video-to-video"];
+const IMAGE_MODES: GenerationMode[] = ["text-to-image", "image-to-image"];
+
+/** The provider kind a mode runs as. Chat is Oxen only. */
+function modeProviderKind(mode: GenerationMode | null): "image" | "video" | "audio" | null {
+  if (!mode) return null;
+  if (VIDEO_MODES.includes(mode)) return "video";
+  if (IMAGE_MODES.includes(mode)) return "image";
+  if (mode === "text-to-audio") return "audio";
+  return null;
+}
+
+/** A provider model's kind; lists cached before #94 had only video. */
+function controlsKind(controls: Pick<VideoRouterControls, "kind">): NonNullable<VideoRouterControls["kind"]> {
+  return controls.kind ?? "video";
+}
+
+function isAudioModel(controls: Pick<VideoRouterControls, "kind">): boolean {
+  const kind = controlsKind(controls);
+  return kind === "speech" || kind === "music" || kind === "sfx";
+}
+
+/** Speech models read a voice id, and several have no default, so Studio asks for one. */
+export function providerNeedsVoice(controls: Pick<VideoRouterControls, "kind"> | null | undefined): boolean {
+  return controls?.kind === "speech";
+}
+
+/** Why Generate waits on a speech model, or null when it has its voice. */
+export function providerVoiceBlock(
+  controls: Pick<VideoRouterControls, "kind"> | null | undefined,
+  voice: string,
+): string | null {
+  return providerNeedsVoice(controls) && !voice.trim()
+    ? "This speech model needs a voice. Enter the voice id next to Count."
+    : null;
+}
 
 /** Dollars and cents; a few cents or less keep a third decimal so $0.013 does not read as $0.01. */
 function usd(amount: number): string {
@@ -36,11 +72,13 @@ function usd(amount: number): string {
 /**
  * "about $0.99", or "about $0.99, up to about $1.55" when the job could cost more. A provider's
  * quote is an estimate, not a ceiling: the real charge is recorded after the job (a live
- * VideoRouter job quoted $0.013 was charged $0.019).
+ * VideoRouter job quoted $0.013 was charged $0.019). With no estimate, the price is only known
+ * after the job, and the label says so instead of a number.
  */
 export function quoteLabel(quote: Pick<ProviderQuote, "estimateUsd" | "maxUsd">): string {
+  if (quote.estimateUsd == null) return "price known after the job";
   const low = usd(quote.estimateUsd);
-  const high = usd(quote.maxUsd);
+  const high = usd(Math.max(quote.maxUsd ?? quote.estimateUsd, quote.estimateUsd));
   return high !== low ? `about ${low}, up to about ${high}` : `about ${low}`;
 }
 
@@ -114,13 +152,17 @@ export function showProviderNames(providers: readonly ProviderSummary[]): boolea
   return providersWithKeys(providers).length > 1;
 }
 
-/** The provider switch shows for a video mode when more than one provider with that kind has a key. */
+/**
+ * The provider switch shows for an image, video, or audio mode when more than one provider that
+ * runs that kind has a key. Chat stays on Oxen.
+ */
 export function providerChoices(
   providers: readonly ProviderSummary[],
   mode: GenerationMode | null,
 ): ProviderSummary[] {
-  if (!mode || !VIDEO_MODES.includes(mode) || !showProviderNames(providers)) return [];
-  const choices = providersWithKeys(providers).filter((provider) => provider.kinds.includes("video"));
+  const kind = modeProviderKind(mode);
+  if (!kind || !showProviderNames(providers)) return [];
+  const choices = providersWithKeys(providers).filter((provider) => provider.kinds.includes(kind));
   return choices.length > 1 ? choices : [];
 }
 
@@ -135,6 +177,11 @@ export function effectiveProvider(
 }
 
 function supportsMode(controls: VideoRouterControls, mode: GenerationMode | null): boolean {
+  const kind = controlsKind(controls);
+  // Image models list no capabilities, so each one is offered for both image modes; the quote
+  // says when a model ignores the reference.
+  if (kind === "image") return mode === "text-to-image" || mode === "image-to-image";
+  if (kind !== "video") return mode === "text-to-audio";
   switch (mode) {
     case "text-to-video":
       return true;
@@ -151,27 +198,77 @@ function supportsMode(controls: VideoRouterControls, mode: GenerationMode | null
 export function providerModelEntries(models: readonly VideoRouterControls[], mode: GenerationMode | null): OxenModel[] {
   return models
     .filter((controls) => supportsMode(controls, mode))
-    .map((controls) => ({
-      id: controls.modelId,
-      display_name: controls.label,
-      capabilities: {
-        input: [
-          "text",
-          ...(controls.startImage || (controls.references?.images ?? 0) > 0 ? ["image"] : []),
-          ...((controls.references?.videos ?? 0) > 0 ? ["video"] : []),
-        ],
-        output: ["video"],
-      },
-      pricing: null,
-    }));
+    .map((controls) => {
+      const kind = controlsKind(controls);
+      const input =
+        kind === "image"
+          ? ["text", "image"]
+          : kind === "video"
+            ? [
+                "text",
+                ...(controls.startImage || (controls.references?.images ?? 0) > 0 ? ["image"] : []),
+                ...((controls.references?.videos ?? 0) > 0 ? ["video"] : []),
+              ]
+            : ["text"];
+      return {
+        id: controls.modelId,
+        display_name: controls.label,
+        capabilities: { input, output: [kind === "video" || kind === "image" ? kind : "audio"] },
+        pricing: null,
+      };
+    });
+}
+
+/** Controls with nothing to set: an audio model, or an image model in Text → Image. */
+function plainControls(controls: VideoRouterControls, slots: MediaSlot[]): ModelControls {
+  return {
+    modelId: controls.modelId,
+    aspectRatios: null,
+    duration: null,
+    seed: false,
+    generateAudio: false,
+    generateAudioDefault: null,
+    quality: null,
+    resolution: controls.resolutions,
+    resolutionField: "resolution",
+    outputFormat: null,
+    background: null,
+    safetyTolerance: null,
+    safetyChecker: null,
+    moderation: null,
+    slots,
+    // Only a cited file is sent (@Image1), the same rule as video references.
+    mentions: slots.length > 0,
+    mentionKinds: slots.map((slot) => slot.kind as "image" | "video" | "audio"),
+    pricing: null,
+    frames: null,
+  };
 }
 
 /**
  * The composer's controls for a VideoRouter model, in the shape Oxen models use, so the existing
  * toolbar shows resolution, duration, aspect ratio, audio, frames, and reference slots. Price comes
- * from the quote, not from schema pricing.
+ * from the quote, not from schema pricing. Image and audio models list no capabilities: an image
+ * model shows its rate-card resolutions and, in Image → Image, a required image slot; an audio
+ * model shows nothing beyond the prompt (and the voice, for speech).
  */
-export function providerModelControls(controls: VideoRouterControls): ModelControls {
+export function providerModelControls(controls: VideoRouterControls, mode: GenerationMode | null = null): ModelControls {
+  if (isAudioModel(controls)) return plainControls({ ...controls, resolutions: null }, []);
+  if (controlsKind(controls) === "image") {
+    const slots: MediaSlot[] =
+      mode === "image-to-image"
+        ? [
+            {
+              field: "input_images",
+              kind: "image",
+              required: true,
+              maxItems: VIDEOROUTER_IMAGE_REFERENCES,
+              asArray: true,
+            },
+          ]
+        : [];
+    return plainControls(controls, slots);
+  }
   const refs = controls.references;
   const slots: MediaSlot[] = [];
   if (refs && refs.images > 0) {
@@ -213,19 +310,57 @@ export function providerModelControls(controls: VideoRouterControls): ModelContr
 /** VideoRouter adds this to every job, on top of the per-second rate. */
 export const VIDEOROUTER_FEE_RATE = 0.025;
 
-/** What a model would cost for the current settings, and the settings the figure is for. */
-export type ModelPrice = { usd: number; seconds: number; resolution: string | null };
+/**
+ * What a model would cost for the current settings, and the settings the figure is for. A video
+ * is priced for its seconds; anything else (`per`) for one image or song × the count, or per
+ * second of sound or per 1,000 characters of speech, where the length is not known up front.
+ */
+export type ModelPrice = {
+  usd: number;
+  seconds: number | null;
+  resolution: string | null;
+  per?: "image" | "song" | "second" | "1,000 characters";
+  count?: number;
+};
+
+const round4 = (value: number) => Math.round(value * 10_000) / 10_000;
 
 /**
  * A model's price from its own rate card, for the model menu. It uses the duration and resolution
  * set in the composer when the model allows them. A duration outside the model's range is brought
  * inside it, and a resolution the model lacks falls back to its cheapest one, so the figure is
- * always for a job the model can run. The label names the seconds and resolution it used.
+ * always for a job the model can run. The label names the seconds and resolution it used. Image,
+ * song, sound-effect, and speech rates (#94) are priced per their unit; an unknown unit has none.
  */
 export function providerModelPrice(
-  controls: Pick<VideoRouterControls, "rates" | "duration">,
+  controls: Pick<VideoRouterControls, "rates" | "duration"> & Partial<Pick<VideoRouterControls, "kind" | "unit">>,
   opts: { duration: unknown; resolution: string; count: number },
 ): ModelPrice | null {
+  const kind = controls.kind ?? "video";
+  if (kind !== "video") {
+    const rates = Object.entries(controls.rates ?? {}).filter(
+      (entry): entry is [string, number] => typeof entry[1] === "number" && Number.isFinite(entry[1]) && entry[1] > 0,
+    );
+    if (rates.length === 0) return null;
+    const asked = kind === "image" ? rates.find(([key]) => key === opts.resolution) : undefined;
+    const flat = rates.find(([key]) => key === "*");
+    const cheapest = [...rates].sort((a, b) => a[1] - b[1])[0]!;
+    const [key, rate] = asked ?? flat ?? cheapest;
+    const resolution = kind === "image" && key !== "*" ? key : null;
+    const count = Math.max(1, Math.floor(opts.count) || 1);
+    const fee = 1 + VIDEOROUTER_FEE_RATE;
+    switch (controls.unit) {
+      case "image":
+      case "song":
+        return { usd: round4(rate * fee * count), seconds: null, resolution, per: controls.unit, count };
+      case "second":
+        return { usd: round4(rate * fee), seconds: null, resolution, per: "second" };
+      case "1m_characters":
+        return { usd: round4((rate / 1000) * fee), seconds: null, resolution, per: "1,000 characters" };
+      default:
+        return null;
+    }
+  }
   const rates = Object.entries(controls.rates ?? {}).filter(
     (entry): entry is [string, number] => typeof entry[1] === "number" && Number.isFinite(entry[1]) && entry[1] > 0,
   );
@@ -242,8 +377,19 @@ export function providerModelPrice(
   return { usd: Math.round(total * 10_000) / 10_000, seconds, resolution: key === "*" ? null : key };
 }
 
-/** "about $2.64 · 30s · 480p". The same "about" as the Generate button: a rate card is not a bill. */
+/**
+ * "about $2.64 · 30s · 480p", "about $0.080 · 2 images · 2K", "about $0.020 per second". The same
+ * "about" as the Generate button: a rate card is not a bill.
+ */
 export function providerModelPriceLabel(price: ModelPrice): string {
+  if (price.per) {
+    const many = (price.per === "image" || price.per === "song") && (price.count ?? 1) > 1;
+    const parts = many
+      ? [`about ${usd(price.usd)}`, `${price.count} ${price.per}s`]
+      : [`about ${usd(price.usd)} per ${price.per}`];
+    if (price.resolution) parts.push(price.resolution);
+    return parts.join(" · ");
+  }
   const parts = [`about ${usd(price.usd)}`, `${price.seconds}s`];
   if (price.resolution) parts.push(price.resolution);
   return parts.join(" · ");

@@ -16,6 +16,8 @@ import {
   recordProviderLabel,
   runningOnLabel,
   showProviderNames,
+  providerNeedsVoice,
+  providerVoiceBlock,
   sortModelsByPrice,
   type ProviderSummary,
   type VideoRouterControls,
@@ -258,5 +260,118 @@ describe("model menu prices", () => {
     ]);
     const sorted = sortModelsByPrice([{ id: "dear" }, { id: "unknown" }, { id: "mid" }, { id: "cheap" }], prices);
     expect(sorted.map((entry) => entry.id)).toEqual(["cheap", "mid", "dear", "unknown"]);
+  });
+});
+
+// VideoRouter images and audio (#94).
+const MEDIA_ROUTER: ProviderSummary = { ...summary("videorouter", true), kinds: ["image", "video", "audio"] };
+const BOTH_MEDIA = [summary("oxen", true), MEDIA_ROUTER];
+
+const IMAGE_MODEL: VideoRouterControls = {
+  ...TEXT_ONLY,
+  modelId: "img",
+  label: "Image",
+  kind: "image",
+  unit: "image",
+  resolutions: ["1K", "2K"],
+  duration: null,
+  aspectRatios: null,
+  generateAudio: false,
+  rates: { "1K": 0.04, "2K": 0.08 },
+};
+const SPEECH_MODEL: VideoRouterControls = {
+  ...IMAGE_MODEL,
+  modelId: "tts",
+  label: "Speech",
+  kind: "speech",
+  unit: "1m_characters",
+  resolutions: null,
+  rates: { "*": 30 },
+};
+const SONG_MODEL: VideoRouterControls = { ...SPEECH_MODEL, modelId: "song", kind: "music", unit: "song", rates: { "*": 0.5 } };
+const SFX_MODEL: VideoRouterControls = { ...SPEECH_MODEL, modelId: "boom", kind: "sfx", unit: "second", rates: { "*": 0.02 } };
+
+describe("provider switch for images and audio", () => {
+  it("shows in image and audio modes when the provider runs them, never in chat", () => {
+    expect(providerChoices(BOTH_MEDIA, "text-to-image").map((entry) => entry.id)).toEqual(["oxen", "videorouter"]);
+    expect(providerChoices(BOTH_MEDIA, "image-to-image")).toHaveLength(2);
+    expect(providerChoices(BOTH_MEDIA, "text-to-audio")).toHaveLength(2);
+    expect(providerChoices(BOTH_MEDIA, "chat")).toEqual([]);
+    expect(effectiveProvider("videorouter", BOTH_MEDIA, "text-to-audio")).toBe("videorouter");
+    expect(effectiveProvider("videorouter", BOTH_MEDIA, "chat")).toBe("oxen");
+  });
+
+  it("lists each model only in the modes it makes", () => {
+    const models = [SEEDANCE, IMAGE_MODEL, SPEECH_MODEL, SONG_MODEL];
+    expect(providerModelEntries(models, "text-to-image").map((model) => model.id)).toEqual(["img"]);
+    expect(providerModelEntries(models, "image-to-image").map((model) => model.id)).toEqual(["img"]);
+    expect(providerModelEntries(models, "text-to-audio").map((model) => model.id)).toEqual(["tts", "song"]);
+    expect(providerModelEntries(models, "text-to-video").map((model) => model.id)).toEqual(["atlascloud/seedance-2.0"]);
+    expect(providerModelEntries([SPEECH_MODEL], "text-to-audio")[0]?.capabilities?.output).toEqual(["audio"]);
+  });
+
+  it("gives an image model a required, cited image only in Image → Image", () => {
+    expect(providerModelControls(IMAGE_MODEL, "text-to-image")).toMatchObject({
+      slots: [],
+      mentions: false,
+      resolution: ["1K", "2K"],
+      aspectRatios: null,
+    });
+    const i2i = providerModelControls(IMAGE_MODEL, "image-to-image");
+    expect(i2i.slots).toEqual([
+      { field: "input_images", kind: "image", required: true, maxItems: 4, asArray: true },
+    ]);
+    // Only the images the prompt cites are sent, the same as video references.
+    expect(i2i.mentions).toBe(true);
+    expect(providerModelControls(SPEECH_MODEL, "text-to-audio")).toMatchObject({
+      slots: [],
+      resolution: null,
+      duration: null,
+      seed: false,
+    });
+  });
+
+  it("asks a speech model for its voice before Generate", () => {
+    expect(providerNeedsVoice(SPEECH_MODEL)).toBe(true);
+    expect(providerNeedsVoice(SONG_MODEL)).toBe(false);
+    expect(providerVoiceBlock(SPEECH_MODEL, "  ")).toContain("needs a voice");
+    expect(providerVoiceBlock(SPEECH_MODEL, "nova")).toBeNull();
+    expect(providerVoiceBlock(SONG_MODEL, "")).toBeNull();
+  });
+
+  it("says a price is known only after the job instead of showing a number", () => {
+    expect(quoteLabel({ estimateUsd: null, maxUsd: null })).toBe("price known after the job");
+  });
+});
+
+describe("model menu prices for images and audio", () => {
+  const opts = { duration: 5, resolution: "2K", count: 2 };
+
+  it("prices images and songs per output times the count, with the fee", () => {
+    const image = providerModelPrice(IMAGE_MODEL, opts);
+    expect(image).toEqual({ usd: 0.164, seconds: null, resolution: "2K", per: "image", count: 2 });
+    expect(providerModelPriceLabel(image!)).toBe("about $0.16 · 2 images · 2K");
+    const song = providerModelPrice(SONG_MODEL, { ...opts, count: 1 });
+    expect(providerModelPriceLabel(song!)).toBe("about $0.51 per song");
+  });
+
+  it("prices sound by the second and speech by 1,000 characters, where the length is not known", () => {
+    expect(providerModelPriceLabel(providerModelPrice(SFX_MODEL, opts)!)).toBe("about $0.021 per second");
+    const speech = providerModelPrice(SPEECH_MODEL, opts);
+    // $30 per million characters, plus the 2.5% fee, is about 3 cents per 1,000.
+    expect(speech?.usd).toBeCloseTo(0.03075, 3);
+    expect(providerModelPriceLabel(speech!)).toBe("about $0.031 per 1,000 characters");
+  });
+
+  it("has no price for a unit it does not know, and sorts those last", () => {
+    const odd = { ...SONG_MODEL, modelId: "odd", unit: "token" };
+    expect(providerModelPrice(odd, opts)).toBeNull();
+    const models = [odd, SONG_MODEL, SFX_MODEL];
+    const prices = new Map(models.map((model) => [model.modelId, providerModelPrice(model, opts)]));
+    const sorted = sortModelsByPrice(
+      models.map((model) => ({ id: model.modelId })),
+      prices,
+    );
+    expect(sorted.map((entry) => entry.id)).toEqual(["boom", "song", "odd"]);
   });
 });

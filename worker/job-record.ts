@@ -147,6 +147,22 @@ export function mergeStudioHost(paramsJson: string | null | undefined, host: str
 }
 
 /** The settings that went to Oxen, by field name. Media, prompt, and model are left out. */
+/** params_json with the batch estimate replaced, for a run that made fewer outputs than it asked for. */
+export function mergeStudioCost(
+  paramsJson: string | null | undefined,
+  cost: number | null,
+  max: number | null,
+): string | null {
+  const params = parseJobParams(paramsJson);
+  if (!params) return null;
+  const next: Record<string, unknown> = { ...params };
+  delete next.studio_cost;
+  delete next.studio_cost_max;
+  if (cost != null) next.studio_cost = cost;
+  if (max != null) next.studio_cost_max = max;
+  return JSON.stringify(next);
+}
+
 export function jobSettingsFromParams(paramsJson: string | null | undefined): Record<string, JobSettingValue> {
   const params = parseJobParams(paramsJson);
   const out: Record<string, JobSettingValue> = {};
