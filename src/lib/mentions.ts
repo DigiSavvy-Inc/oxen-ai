@@ -475,3 +475,80 @@ export function deleteMentionToken(
     caret: mention.start,
   };
 }
+
+function mentionKey(kind: MediaSlot["kind"], n: number): string {
+  return `${kind}:${n}`;
+}
+
+/**
+ * Only a file the prompt cites is sent. `sent` keeps the files whose @Image1-style token appears
+ * in any of the texts (any letter case); `held` are attached but not cited, so they stay on the
+ * composer and out of the request. `exempt` files are sent without a mention: a start or end
+ * frame, or a kind this model's prompt cannot cite.
+ */
+export function splitByMention<T extends MentionItem>(
+  items: readonly T[],
+  texts: readonly string[],
+  exempt: (item: T) => boolean = () => false,
+): { sent: T[]; held: T[] } {
+  const cited = new Set<string>();
+  for (const text of texts) {
+    for (const mention of parsePromptMentions(text)) cited.add(mentionKey(mention.kind, mention.index + 1));
+  }
+  const sent: T[] = [];
+  const held: T[] = [];
+  for (const item of items) {
+    if (exempt(item) || cited.has(mentionKey(item.kind, mentionNumber(items, item)))) sent.push(item);
+    else held.push(item);
+  }
+  return { sent, held };
+}
+
+/**
+ * A model numbers the files it receives by position. When a held file sat ahead of a sent one,
+ * the sent file's number drops, so the prompt's tokens have to follow. Returns old → new numbers
+ * by kind. Kinds with project-owned numbers are left as they are.
+ */
+export function sentRenumbering<T extends MentionItem>(
+  items: readonly T[],
+  sent: readonly T[],
+): Map<string, number> {
+  const moves = new Map<string, number>();
+  for (const kind of ["image", "video", "audio"] as const) {
+    const all = items.filter((item) => item.kind === kind);
+    if (all.some((item) => item.number != null)) continue;
+    const kept = sent.filter((item) => item.kind === kind);
+    kept.forEach((item, index) => {
+      const before = all.indexOf(item) + 1;
+      if (before > 0 && before !== index + 1) moves.set(mentionKey(kind, before), index + 1);
+    });
+  }
+  return moves;
+}
+
+/** Rewrite numbered mentions in one pass, so a swap of two numbers cannot collide. */
+export function renumberMentions(text: string, moves: ReadonlyMap<string, number>): string {
+  if (moves.size === 0 || !text) return text;
+  let next = text;
+  for (const mention of parsePromptMentions(text).reverse()) {
+    const to = moves.get(mentionKey(mention.kind, mention.index + 1));
+    if (to == null) continue;
+    next = `${next.slice(0, mention.start)}${mentionToken(mention.kind, to - 1)}${next.slice(mention.end)}`;
+  }
+  return next;
+}
+
+/** "Audio 1 and Audio 2 are attached but not mentioned in the prompt, so they are not sent." */
+export function heldNote<T extends MentionItem>(items: readonly T[], held: readonly T[]): string | null {
+  if (held.length === 0) return null;
+  const labels = held.map((item) => tokenForItem([...items], item, 0).replace(/^@([A-Za-z]+)(\d+)$/, "$1 $2"));
+  const list =
+    labels.length === 1
+      ? labels[0]
+      : labels.length === 2
+        ? `${labels[0]} and ${labels[1]}`
+        : `${labels.slice(0, -1).join(", ")}, and ${labels[labels.length - 1]}`;
+  const verb = labels.length === 1 ? "is" : "are";
+  const pronoun = labels.length === 1 ? "it is" : "they are";
+  return `${list} ${verb} attached but not mentioned in the prompt, so ${pronoun} not sent.`;
+}

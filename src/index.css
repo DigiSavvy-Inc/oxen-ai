@@ -5369,6 +5369,14 @@ button.history-expand-preview {
   cursor: grabbing;
 }
 
+.attach-chip.is-held {
+  border-style: dashed;
+}
+
+.attach-chip.is-held .attach-thumb {
+  opacity: 0.45;
+}
+
 .attach-chip.is-dragging {
   opacity: 0.4;
   transform: scale(0.96);

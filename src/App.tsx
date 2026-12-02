@@ -146,7 +146,15 @@ import {
   type HistoryGalleryNotice,
 } from "./lib/gallery-history";
 import { slotChoices as usableSlotChoices, slotFilesFromItems, type SlotAddItem, type SlotAddNotice } from "./lib/slot-add";
-import { insertAttachMentions, insertPlainMention, moveItem } from "./lib/mentions";
+import {
+  heldNote,
+  insertAttachMentions,
+  insertPlainMention,
+  moveItem,
+  renumberMentions,
+  sentRenumbering,
+  splitByMention,
+} from "./lib/mentions";
 import { keepDraftIds, type GalleryDraftItem } from "./lib/gallery-draft";
 import { galleryTextError } from "./lib/gallery-search";
 import { escapeTaken } from "./lib/escape-layer";
@@ -1830,6 +1838,25 @@ export default function App() {
     );
     return new Map(images.map((item, index) => [item, tags[index] ?? null]));
   }, [frameChoices, frames, imageCap, staged]);
+  // Only a file the prompt mentions is sent. A frame, or a kind this model's prompt cannot cite,
+  // goes as given. A model that takes no mentions keeps sending every file.
+  const mentionKindsKey = (controls?.mentionKinds ?? ["image", "video", "audio"]).join(",");
+  const shotText = shots.map((shot) => shot.prompt).join("\n");
+  const mentionSplit = useMemo(() => {
+    if (!refsOn) return { sent: staged, held: [] as typeof staged };
+    const citable = new Set(mentionKindsKey.split(","));
+    return splitByMention(
+      staged,
+      [prompt, promptBlockRaw, shotText],
+      (item) =>
+        Boolean(stagedFrames.get(item)) ||
+        !citable.has(item.kind) ||
+        (item.kind === "image" && framesOnly),
+    );
+  }, [framesOnly, mentionKindsKey, prompt, promptBlockRaw, refsOn, shotText, staged, stagedFrames]);
+  const sentStaged = mentionSplit.sent;
+  const heldStaged = useMemo(() => new Set(mentionSplit.held), [mentionSplit]);
+  const mentionMoves = useMemo(() => sentRenumbering(staged, sentStaged), [sentStaged, staged]);
 
   // The provider's own quote for this press (free on VideoRouter), asked again a moment after the
   // settings stop changing. References only change the price by kind and count, so local files are
@@ -1837,7 +1864,7 @@ export default function App() {
   const quoteKey = useMemo(() => {
     if (activeProvider === "oxen" || !mode || !model || !controls) return null;
     const refs = { images: 0, videos: 0, audios: 0, first: false, last: false };
-    for (const item of staged) {
+    for (const item of sentStaged) {
       if (item.kind === "image") {
         const frame = stagedFrames.get(item) ?? null;
         if (frame === "first") refs.first = true;
@@ -1872,7 +1899,7 @@ export default function App() {
     mode,
     model,
     controls,
-    staged,
+    sentStaged,
     stagedFrames,
     numGenerations,
     duration,
@@ -1917,6 +1944,7 @@ export default function App() {
       via: item.key ? marks.get(item.key) : undefined,
       frame: stagedFrames.get(item) ?? null,
       origin: "hand" as const,
+      held: heldStaged.has(item),
     }));
     const named = namePlan.files.map((file) => ({
       name: file.name,
@@ -1929,9 +1957,10 @@ export default function App() {
       via: file.token,
       frame: null,
       origin: "name" as const,
+      held: false,
     }));
     return [...hand, ...named];
-  }, [namePlan, nameRoles, staged, stagedFrames]);
+  }, [heldStaged, namePlan, nameRoles, staged, stagedFrames]);
 
   useEffect(() => {
     nameFetchSkip.current.clear();
@@ -2081,9 +2110,10 @@ export default function App() {
     setStaged(next);
   }
 
-  const imageCount = shown.filter((item) => item.kind === "image").length;
-  const videoCount = shown.filter((item) => item.kind === "video").length;
-  const audioCount = shown.filter((item) => item.kind === "audio").length;
+  // Counts are of what will be sent, so a required file that is held does not satisfy its slot.
+  const imageCount = shown.filter((item) => item.kind === "image" && !item.held).length;
+  const videoCount = shown.filter((item) => item.kind === "video" && !item.held).length;
+  const audioCount = shown.filter((item) => item.kind === "audio" && !item.held).length;
   const peekKind = peek ? kindFromMediaType(peek.mediaType) : null;
   const peekAttachSupported = peekKind ? capForKind(peekKind) > 0 : false;
   const readyMedia = useMemo(() => completedMedia(libraryItems), [libraryItems]);
@@ -2123,8 +2153,18 @@ export default function App() {
         namePlan.unresolved[0]?.token ??
         null)
       : null;
+  // A required file that is attached but not mentioned: say so, the button would only look dead.
+  const heldRequired =
+    mode && mode !== "chat"
+      ? (mentionSplit.held.find((item) => {
+          const count = item.kind === "image" ? imageCount : item.kind === "video" ? videoCount : audioCount;
+          return count === 0 && slotRequired(controls, item.kind, mode);
+        }) ?? null)
+      : null;
   const generateBlock = unattachedMention
     ? `The prompt mentions ${unattachedMention}, which isn’t attached. Attach it in the references or take it out of the prompt.`
+    : heldRequired
+      ? `This model needs ${heldRequired.kind === "audio" ? "an audio file" : heldRequired.kind === "image" ? "an image" : "a video"}, and the one attached isn’t mentioned in the prompt, so it won’t be sent. Mention it with @ or remove it.`
     : composerReady && quoteRequired && mode !== "chat" && providerQuoteError
       ? `${providerDisplayLabel(activeProvider)} could not price this job (${providerQuoteError.replace(/\.$/, "")}), so nothing will be sent. Change a setting or try again in a moment.`
       : null;
@@ -3802,20 +3842,42 @@ export default function App() {
       ...(imageRouted ? (["image"] as const) : []),
       ...(videoRouted ? (["video"] as const) : []),
     ];
-    const scene = namesOn ? expandNameText(prompt, namePlan.kept, namePlan.removed) : prompt;
-    const promptBlock = namesOn ? expandNameText(promptBlockRaw, namePlan.kept, namePlan.removed) : promptBlockRaw;
+    // Tokens follow the files that are sent: with Image 1 held, @Image2 goes out as @Image1.
+    const scene = renumberMentions(
+      namesOn ? expandNameText(prompt, namePlan.kept, namePlan.removed) : prompt,
+      mentionMoves,
+    );
+    const promptBlock = renumberMentions(
+      namesOn ? expandNameText(promptBlockRaw, namePlan.kept, namePlan.removed) : promptBlockRaw,
+      mentionMoves,
+    );
     const result = deliveryForRun({
       prompt: scene,
       lookBlock: joinLooks(activeLooks),
       promptBlock,
-      attachments: shown.map((item) => ({ name: item.name, kind: item.kind, role: item.role, number: item.number })),
+      attachments: shown
+        .filter((item) => !item.held)
+        .map((item) => ({ name: item.name, kind: item.kind, role: item.role, number: item.number })),
       routedKinds,
       faceFirst: imageRouted || videoRouted,
     });
     const notice = namesOn ? namePlanNotice(namePlan) : null;
-    if (!notice) return result;
-    return { prompt: result.prompt, notes: [...result.notes, notice] };
-  }, [activeLooks, imageRouted, namePlan, namesOn, prompt, promptBlockRaw, shown, videoRouted]);
+    const held = heldNote(staged, mentionSplit.held);
+    const notes = [...result.notes, ...(notice ? [notice] : []), ...(held ? [held] : [])];
+    return { prompt: result.prompt, notes };
+  }, [
+    activeLooks,
+    imageRouted,
+    mentionMoves,
+    mentionSplit,
+    namePlan,
+    namesOn,
+    prompt,
+    promptBlockRaw,
+    shown,
+    staged,
+    videoRouted,
+  ]);
   const promptLengthNotice =
     promptsOpen && delivery.prompt.length > JOB_PROMPT_MAX
       ? `Looks, project prompts, and the scene come to ${delivery.prompt.length.toLocaleString("en-US")} characters, past the ${JOB_PROMPT_MAX.toLocaleString("en-US")} a job record keeps. Nothing is cut, but turn a prompt off or shorten the scene to stay inside it.`
@@ -4042,7 +4104,7 @@ export default function App() {
         frame?: FrameTag | null;
       }[] = [];
       for (const kind of ["image", "video", "audio"] as const) {
-        const hand = takeStagedOfKind(staged, kind, capForKind(kind));
+        const hand = takeStagedOfKind(sentStaged, kind, capForKind(kind));
         const room = Math.max(0, capForKind(kind) - hand.length);
         const extra = namedFiles.filter((file) => file.kind === kind).slice(0, room);
         sendable.push(
@@ -4090,9 +4152,10 @@ export default function App() {
       const extraShots = shots
         .filter((shot) => shot.prompt.trim())
         .map((shot) => ({
-          prompt: namesOn
-            ? expandNameText(shot.prompt.trim(), namePlan.kept, namePlan.removed)
-            : shot.prompt.trim(),
+          prompt: renumberMentions(
+            namesOn ? expandNameText(shot.prompt.trim(), namePlan.kept, namePlan.removed) : shot.prompt.trim(),
+            mentionMoves,
+          ),
           duration: Number(shot.duration) || Number(duration) || 5,
         }));
       const multiPrompt =
@@ -4872,6 +4935,7 @@ export default function App() {
               via: item.via,
               frame: item.frame,
               origin: item.origin,
+              held: item.held,
             }))}
             mentionGalleries={planCatalog}
             missingNameStarts={refsOn ? sceneNameStarts : []}

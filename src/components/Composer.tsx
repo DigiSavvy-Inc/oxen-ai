@@ -100,6 +100,8 @@ type AttachItem = {
   origin?: "hand" | "name";
   /** This image is the frame the video starts or ends on. */
   frame?: "first" | "last" | null;
+  /** Attached but not mentioned in the prompt, so it stays out of the request. */
+  held?: boolean;
 };
 
 function frameLabel(frame: "first" | "last"): string {
@@ -1722,7 +1724,7 @@ export function Composer(props: Props) {
                             </div>
                           ) : null}
                           <div
-                            className={`attach-chip${dragIndex === index ? " is-dragging" : ""}${item.frame ? ` is-frame is-frame-${item.frame}` : ""}`}
+                            className={`attach-chip${dragIndex === index ? " is-dragging" : ""}${item.held ? " is-held" : ""}${item.frame ? ` is-frame is-frame-${item.frame}` : ""}`}
                             draggable={item.origin !== "name"}
                             onDragStart={(event) => {
                               if ((event.target as HTMLElement).closest("button, select")) {
@@ -1786,6 +1788,14 @@ export function Composer(props: Props) {
                               {item.via ? (
                                 <span className="attach-chip-via" title={item.via}>
                                   {item.via}
+                                </span>
+                              ) : null}
+                              {item.held ? (
+                                <span
+                                  className="attach-chip-via"
+                                  title={`Not sent. Mention ${token} in the prompt to send it.`}
+                                >
+                                  Not sent · no {token}
                                 </span>
                               ) : null}
                               <span className="attach-chip-name" title={item.name}>

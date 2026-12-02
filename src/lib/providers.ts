@@ -202,7 +202,9 @@ export function providerModelControls(controls: VideoRouterControls): ModelContr
     safetyChecker: null,
     moderation: null,
     slots,
-    mentions: false,
+    // References are cited by number (@Image1), and only a cited file is sent.
+    mentions: slots.length > 0,
+    mentionKinds: slots.map((slot) => slot.kind as "image" | "video" | "audio"),
     pricing: null,
     frames: frames ? { references: slots.some((slot) => slot.kind === "image"), firstFace: false, lastFace: false } : null,
   };

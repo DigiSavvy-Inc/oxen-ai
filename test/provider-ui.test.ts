@@ -137,7 +137,9 @@ describe("VideoRouter models in the composer", () => {
       moderation: null,
       safetyChecker: null,
       pricing: null,
-      mentions: false,
+      // References are cited by number, and only a cited file is sent.
+      mentions: true,
+      mentionKinds: ["image", "video", "audio"],
       frames: { references: true, firstFace: false, lastFace: false },
     });
     expect(controls.slots.map((slot) => [slot.kind, slot.maxItems])).toEqual([
@@ -145,7 +147,7 @@ describe("VideoRouter models in the composer", () => {
       ["video", 1],
       ["audio", 1],
     ]);
-    expect(providerModelControls(TEXT_ONLY)).toMatchObject({ slots: [], frames: null });
+    expect(providerModelControls(TEXT_ONLY)).toMatchObject({ slots: [], frames: null, mentions: false });
   });
 });
 
