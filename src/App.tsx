@@ -40,7 +40,6 @@ import {
   type JobAttachFile,
 } from "./lib/project-jobs";
 import {
-  castNumberMap,
   castRequestBody,
   castWithEntryActive,
   castWithEntryMoved,
@@ -51,11 +50,10 @@ import {
   castWithoutEntry,
   castWithoutItem,
   castSummaryLabel,
-  droppedMentionNotice,
   flattenCast,
   missingMention,
   promptAfterDetach,
-  rewriteMentions,
+  promptsAfterProjectCast,
   selectCastAttachments,
   type CastEntry,
   type CastItem,
@@ -2091,7 +2089,7 @@ export default function App() {
     if (from < 0 || from >= handCount || to < 0 || to >= handCount) return;
     if (projectStaging) {
       // In a project the chips are its references, so a drag reorders those and is saved with
-      // the project. Numbers and the mentions in the prompt follow, as when one is removed.
+      // the project. Chip numbers follow the new order. The prompt text stays as written.
       const moved = castItemForStaged(staged[from]);
       const target = castItemForStaged(staged[to]);
       if (!moved || !target) return;
@@ -3345,41 +3343,30 @@ export default function App() {
     replaceStaged([]);
   }
 
-  /** Save the cast and, when numbers moved, rewrite the prompt the composer shows and the saved brief. */
+  /** Save the cast. Chip numbers can move. The prompt text stays as written. */
   async function commitCast(
     nextEntries: CastEntry[],
-    options: { renumber?: boolean; budget?: number; notice?: string | null } = {},
+    options: { budget?: number; notice?: string | null } = {},
   ) {
     if (!activeProject) return;
     setProjectBusy(true);
     setProjectError(null);
-    let nextPrompt = promptRef.current;
-    let savedPrompt = briefSavedPrompt;
-    let notice: string | null = options.notice ?? null;
-    if (options.renumber) {
-      const map = castNumberMap(castItems, flattenCast(nextEntries));
-      const composer = rewriteMentions(nextPrompt, map);
-      const brief = rewriteMentions(savedPrompt, map);
-      nextPrompt = composer.next;
-      savedPrompt = brief.next;
-      if (composer.changed) {
-        promptRef.current = composer.next;
-        attachDraft.current = null;
-        setPrompt(composer.next);
-      }
-      const dropped = droppedMentionNotice([...composer.dropped, ...brief.dropped]);
-      if (dropped) notice = notice ? `${notice} ${dropped}` : dropped;
+    const kept = promptsAfterProjectCast(promptRef.current, briefSavedPrompt);
+    if (kept.composer !== promptRef.current) {
+      promptRef.current = kept.composer;
+      attachDraft.current = null;
+      setPrompt(kept.composer);
     }
     try {
       const { project } = await api.saveProject(activeProject.id, {
         name: activeProject.name,
-        prompt: savedPrompt,
+        prompt: kept.brief,
         lookIds: activeProject.lookIds,
         budget: options.budget ?? activeProject.budget,
         cast: castRequestBody(nextEntries),
       });
       rememberProject(project);
-      setCastNotice(notice);
+      setCastNotice(options.notice ?? null);
     } catch (err) {
       setProjectError(err instanceof Error ? err.message : "Couldn’t save the references");
     } finally {
@@ -3629,22 +3616,15 @@ export default function App() {
   }
 
   function projectRemoveItem(item: CastItem) {
-    void commitCast(castWithoutItem(castEntries, item), { renumber: true });
+    void commitCast(castWithoutItem(castEntries, item));
   }
 
   function projectRemoveEntry(entryId: string) {
-    void commitCast(castWithoutEntry(castEntries, entryId), { renumber: true });
+    void commitCast(castWithoutEntry(castEntries, entryId));
   }
 
   function projectMoveEntry(from: number, to: number) {
-    const next = castWithEntryMoved(castEntries, from, to);
-    const map = castNumberMap(castItems, flattenCast(next));
-    const moved = rewriteMentions(promptRef.current, map).changed || rewriteMentions(briefSavedPrompt, map).changed;
-    if (moved && !window.confirm("Update the mentions in the brief to match the new order?")) {
-      void commitCast(next);
-      return;
-    }
-    void commitCast(next, { renumber: true });
+    void commitCast(castWithEntryMoved(castEntries, from, to));
   }
 
   function projectSaveBrief(body: { name: string }) {

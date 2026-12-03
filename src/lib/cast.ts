@@ -175,9 +175,9 @@ export type MentionRewrite = {
 };
 
 /**
- * Rewrite `@Image7`-style mentions after the cast changed. A mention whose number is
+ * Rewrite `@Image7`-style mentions after a cast number map. A mention whose number is
  * not in the map is left as written; a mention of a removed item is cut along with one
- * neighbouring space.
+ * neighbouring space. Projects do not use this: a project keeps the prompt as written.
  */
 export function rewriteMentions(text: string, map: CastNumberMap): MentionRewrite {
   const mentions = parsePromptMentions(text);
@@ -211,9 +211,18 @@ export function rewriteMentions(text: string, map: CastNumberMap): MentionRewrit
 }
 
 /**
+ * Composer and saved brief after a project removes a reference, reorders the cast,
+ * or changes a role. Chip numbers move with the cast. These strings stay as written.
+ */
+export function promptsAfterProjectCast(composer: string, brief: string): { composer: string; brief: string } {
+  return { composer, brief };
+}
+
+/**
  * Drop a binding line that names the removed file, then drop that mention and
  * move later numbers of the same kind down. Other kinds stay as written.
  * A voice line names every clip, so cutting one token would leave a broken sentence.
+ * This is the composer path with no project open. A project leaves the prompt alone.
  */
 export function promptAfterDetach(text: string, kind: CastKind, removedNumber: number): string {
   if (!Number.isInteger(removedNumber) || removedNumber < 1) return text;
