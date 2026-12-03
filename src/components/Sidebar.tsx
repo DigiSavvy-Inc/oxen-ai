@@ -1,4 +1,14 @@
-import { Fragment, useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent } from "react";
+import {
+  Fragment,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+  type KeyboardEvent,
+  type MouseEvent,
+  type Ref,
+} from "react";
 import type { MediaRole } from "../../worker/schema";
 import {
   coverGeneration,
@@ -53,24 +63,13 @@ import { PanelPlaceSwitch } from "./PanelPlace";
 import { ModelName } from "./ModeIcon";
 import { elsewhereLabel, generationProviderText } from "../lib/providers";
 import { videoImagePoster } from "../lib/video-still";
-import { StagedStill, StagedVideo } from "./StagedStill";
+import { togglePlayback } from "../lib/enlarged-video";
+import { EnlargedVideo, VideoPlayMark } from "./EnlargedVideo";
+import { StagedStill } from "./StagedStill";
 import { VideoTileStill } from "./VideoTileStill";
 
 function tileSrc(item: Generation, allowFull = false): string | null {
   return tilePreviewUrl(item) || (allowFull ? item.resultUrl : null);
-}
-
-function VideoPlayMark() {
-  return (
-    <span className="history-play" aria-hidden="true">
-      <svg viewBox="0 0 24 24" focusable="false">
-        <path
-          fill="currentColor"
-          d="M9.5 7.1a1 1 0 0 1 1.52-.85l7.1 4.4a1 1 0 0 1 0 1.7l-7.1 4.4A1 1 0 0 1 9.5 16V7.1z"
-        />
-      </svg>
-    </span>
-  );
 }
 
 function TileFace({ item, allowFull = false }: { item: Generation; allowFull?: boolean }) {
@@ -111,7 +110,13 @@ function TileFace({ item, allowFull = false }: { item: Generation; allowFull?: b
   return <span>IMG</span>;
 }
 
-function PreviewFace({ item }: { item: Generation }) {
+function PreviewFace({
+  item,
+  videoRef,
+}: {
+  item: Generation;
+  videoRef?: Ref<HTMLVideoElement>;
+}) {
   if (item.mediaType === "audio" && item.resultUrl) {
     return <audio className="library-audio" src={item.resultUrl} controls preload="metadata" />;
   }
@@ -120,17 +125,13 @@ function PreviewFace({ item }: { item: Generation }) {
   }
   if (item.mediaType === "video" && item.resultUrl) {
     return (
-      <>
-        <StagedVideo
-          key={item.id}
-          src={item.resultUrl}
-          poster={item.thumbUrl || item.lastFrameUrl}
-          muted
-          playsInline
-          preload="metadata"
-        />
-        <VideoPlayMark />
-      </>
+      <EnlargedVideo
+        key={item.id}
+        src={item.resultUrl}
+        thumbUrl={item.thumbUrl}
+        lastFrameUrl={item.lastFrameUrl}
+        videoRef={videoRef}
+      />
     );
   }
   return <TileFace item={item} allowFull />;
@@ -447,6 +448,7 @@ export function Sidebar({
   const galleryDetail = galleriesOpen && managingGallery && Boolean(galleryId);
   const suppressHistoryClick = useRef(false);
   const pointerOrigin = useRef<{ x: number; y: number } | null>(null);
+  const enlargedVideoRef = useRef<HTMLVideoElement | null>(null);
   const unfinishedCount = useMemo(
     () => generations.filter((item) => isUnfinishedGeneration(item)).length,
     [generations],
@@ -1004,7 +1006,7 @@ export function Sidebar({
                     <div className="history-row-detail" ref={expandedTileRef} key={`${openBatch.id}-detail`}>
                       <div className="history-expand">
                         <div className="history-expand-frame">
-                          {canFit ? (
+                          {canFit && preview.mediaType !== "video" ? (
                             <button
                               type="button"
                               className="history-expand-preview"
@@ -1032,9 +1034,71 @@ export function Sidebar({
                               </div>
                             </button>
                           ) : (
-                            <div className="history-expand-preview" data-preview-id={preview.id}>
+                            <div
+                              className={`history-expand-preview${
+                                preview.mediaType === "video" && preview.resultUrl ? " is-video" : ""
+                              }`}
+                              data-preview-id={preview.id}
+                              draggable={
+                                preview.mediaType === "video" && preview.resultUrl
+                                  ? historyItemsForGallery([preview]).length > 0
+                                  : undefined
+                              }
+                              role={preview.mediaType === "video" && preview.resultUrl ? "button" : undefined}
+                              tabIndex={preview.mediaType === "video" && preview.resultUrl ? 0 : undefined}
+                              aria-label={
+                                preview.mediaType === "video" && preview.resultUrl
+                                  ? createGalleryOpen
+                                    ? "Add preview to gallery"
+                                    : "Play video"
+                                  : undefined
+                              }
+                              aria-pressed={
+                                preview.mediaType === "video" && preview.resultUrl && createGalleryOpen
+                                  ? historyKeySelected(galleryKeySet, [preview])
+                                  : undefined
+                              }
+                              onPointerDown={
+                                preview.mediaType === "video" && preview.resultUrl ? notePointer : undefined
+                              }
+                              onDragStart={
+                                preview.mediaType === "video" && preview.resultUrl
+                                  ? (event) => rememberHistoryDrag(event, [preview])
+                                  : undefined
+                              }
+                              onDragEnd={
+                                preview.mediaType === "video" && preview.resultUrl ? finishHistoryDrag : undefined
+                              }
+                              onClick={
+                                preview.mediaType === "video" && preview.resultUrl
+                                  ? (event) => {
+                                      historyClick(event, () => {
+                                        if (createGalleryOpen) {
+                                          onToggleHistory([preview]);
+                                          return;
+                                        }
+                                        const node = enlargedVideoRef.current;
+                                        if (!node) return;
+                                        togglePlayback(node);
+                                      });
+                                    }
+                                  : undefined
+                              }
+                              onKeyDown={
+                                preview.mediaType === "video" && preview.resultUrl
+                                  ? (event: KeyboardEvent<HTMLDivElement>) => {
+                                      if (event.key !== "Enter" && event.key !== " ") return;
+                                      event.preventDefault();
+                                      event.currentTarget.click();
+                                    }
+                                  : undefined
+                              }
+                            >
                               <div className="history-tile-media">
-                                <PreviewFace item={preview} />
+                                <PreviewFace
+                                  item={preview}
+                                  videoRef={preview.mediaType === "video" ? enlargedVideoRef : undefined}
+                                />
                               </div>
                             </div>
                           )}
@@ -1071,7 +1135,7 @@ export function Sidebar({
                               onChange={() => toggleIds([preview.id])}
                             />
                           </label>
-                          {canFit ? <ExpandCorners /> : null}
+                          {canFit && preview.mediaType !== "video" ? <ExpandCorners /> : null}
                         </div>
                         {openBatch.items.length > 1 ? (
                           <div className="history-expand-versions" role="list" aria-label="Versions">

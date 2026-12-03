@@ -208,7 +208,7 @@ export function ProjectCast(props: Props) {
                     type="button"
                     className="ghost-btn cast-move"
                     aria-label={`Move ${label} up`}
-                    title="Move up. Mentions in the brief follow."
+                    title="Move up. The prompt stays as written."
                     disabled={props.busy || index === 0}
                     onClick={() => props.onMoveEntry(index, index - 1)}
                   >
@@ -218,7 +218,7 @@ export function ProjectCast(props: Props) {
                     type="button"
                     className="ghost-btn cast-move"
                     aria-label={`Move ${label} down`}
-                    title="Move down. Mentions in the brief follow."
+                    title="Move down. The prompt stays as written."
                     disabled={props.busy || index === props.entries.length - 1}
                     onClick={() => props.onMoveEntry(index, index + 1)}
                   >

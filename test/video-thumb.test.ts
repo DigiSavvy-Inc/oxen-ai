@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { VideoTileStill } from "../src/components/VideoTileStill";
-import { videoImagePoster, videoStillSource } from "../src/lib/video-still";
+import { videoImagePoster, videoStillSource, washSize } from "../src/lib/video-still";
 import {
   clampVideoThumbSeconds,
   videoStillTime,
@@ -75,6 +75,13 @@ describe("gallery video stills", () => {
       }),
     );
     expect(image).toBe("");
+  });
+
+  it("keeps the blurred fill small", () => {
+    expect(washSize(1920, 1080)).toEqual({ width: 64, height: 36 });
+    expect(washSize(720, 1280)).toEqual({ width: 36, height: 64 });
+    expect(washSize(40, 20)).toEqual({ width: 40, height: 20 });
+    expect(washSize(0, 10)).toEqual({ width: 1, height: 1 });
   });
 
   it("uses the same still on the library tile, the canvas strip, and the peek", () => {

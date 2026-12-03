@@ -124,6 +124,51 @@ function drawFrame(src: string, seconds: number, signal: AbortSignal): Promise<s
   });
 }
 
+/** Longest edge of the soft copy behind an opened video. */
+export const WASH_EDGE = 64;
+
+/** A small cover for the blur behind an opened clip. Never larger than `edge`. */
+export function washSize(
+  width: number,
+  height: number,
+  edge = WASH_EDGE,
+): { width: number; height: number } {
+  if (!(width > 0 && height > 0)) return { width: 1, height: 1 };
+  const scale = Math.min(1, edge / Math.max(width, height));
+  return {
+    width: Math.max(1, Math.round(width * scale)),
+    height: Math.max(1, Math.round(height * scale)),
+  };
+}
+
+/** A low-resolution JPEG of an image. A tainted canvas, or no document, is null. */
+export function downscaleStill(src: string, edge = WASH_EDGE): Promise<string | null> {
+  if (!src || typeof document === "undefined") return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const img = new Image();
+    if (!src.startsWith("blob:") && !src.startsWith("data:")) img.crossOrigin = "anonymous";
+    img.onload = () => {
+      const size = washSize(img.naturalWidth, img.naturalHeight, edge);
+      const canvas = document.createElement("canvas");
+      canvas.width = size.width;
+      canvas.height = size.height;
+      const context = canvas.getContext("2d");
+      if (!context) {
+        resolve(null);
+        return;
+      }
+      context.drawImage(img, 0, 0, size.width, size.height);
+      try {
+        resolve(canvas.toDataURL("image/jpeg", 0.62));
+      } catch {
+        resolve(null);
+      }
+    };
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+}
+
 /** One JPEG still from a video. Repeated calls for the same source and time reuse the first frame. */
 export async function captureVideoStill(
   src: string,

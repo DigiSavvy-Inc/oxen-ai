@@ -272,7 +272,7 @@ export const DOC_ARTICLES: DocArticle[] = [
       },
       {
         type: "p",
-        text: "References are the project’s galleries and files, numbered in the order they arrived. Tick what is active, give each image a role, and the composer attaches that set up to the budget and the model’s own limits. Remove one and later numbers move up; mentions in the prompt follow.",
+        text: "References are the project’s galleries and files, numbered in the order they arrived. Tick what is active, give each image a role, and the composer attaches that set up to the budget and the model’s own limits. Remove one, or change their order, and the chip numbers update. The prompt stays as you wrote it.",
       },
       {
         type: "p",

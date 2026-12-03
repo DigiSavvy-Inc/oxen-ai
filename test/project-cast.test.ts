@@ -14,6 +14,7 @@ import {
   flattenCast,
   missingMention,
   promptAfterDetach,
+  promptsAfterProjectCast,
   rewriteMentions,
   selectCastAttachments,
   type CastEntry,
@@ -189,6 +190,31 @@ describe("rewriteMentions", () => {
     const after = flattenCast(castWithEntryMoved(cast, 2, 0));
     const result = rewriteMentions("@Image6 then @Image1", castNumberMap(before, after));
     expect(result.next).toBe("@Image1 then @Image2");
+  });
+});
+
+describe("promptsAfterProjectCast", () => {
+  it("leaves the prompt unchanged when a project image is removed", () => {
+    const before = flattenCast(cast);
+    const removed = before.find((item) => item.name === "a1")!;
+    const after = flattenCast(castWithoutItem(cast, removed));
+    const composer = "@Image1 @Image2 at dusk";
+    const brief = "keep @Image1 and @Image2";
+    expect(promptsAfterProjectCast(composer, brief)).toEqual({ composer, brief });
+    const map = castNumberMap(before, after);
+    expect(rewriteMentions(composer, map).next).not.toBe(composer);
+    expect(rewriteMentions(brief, map).next).not.toBe(brief);
+  });
+
+  it("leaves the prompt unchanged when a project reorders its files", () => {
+    const before = flattenCast(cast);
+    const after = flattenCast(castWithEntryMoved(cast, 2, 0));
+    const composer = "@Image1 @Image2";
+    const brief = "@Image6 then @Image1";
+    expect(promptsAfterProjectCast(composer, brief)).toEqual({ composer, brief });
+    const map = castNumberMap(before, after);
+    expect(rewriteMentions(composer, map).next).not.toBe(composer);
+    expect(rewriteMentions(brief, map).next).not.toBe(brief);
   });
 });
 
