@@ -19,6 +19,7 @@ import {
   type JobRow,
   type ProjectJobJson,
 } from "./job-record";
+import { rowSourceJson } from "./generation-source";
 import { looksFromParams } from "./looks";
 import { summarizeProjectSpend, type ProjectSpendJson, type SpendRow } from "./project-spend";
 import { promptsFromParams } from "./project-prompts";
@@ -182,6 +183,8 @@ export async function presentJob(
     providerHost: rows.map((row) => hostFromParams(row.params_json)).find(Boolean) ?? null,
     status: jobStatus(rows.map((row) => row.status)),
     outputs,
+    // One request, one origin: every output of the batch shares it.
+    ...rowSourceJson(first),
   };
 }
 
@@ -205,10 +208,16 @@ export async function listProjectJobs(
       .all<JobRow>();
   let rows: JobRow[];
   try {
-    rows = (await select(", provider, actual_cost_usd")).results ?? [];
+    rows = (await select(", provider, actual_cost_usd, source, api_token_id, api_token_name, client_note")).results ?? [];
   } catch (err) {
     if (!isMissingProviderSchema(err)) throw err;
-    rows = (await select("")).results ?? [];
+    // Before migration 0036 (source) or 0035 (provider): read what is there.
+    try {
+      rows = (await select(", provider, actual_cost_usd")).results ?? [];
+    } catch (inner) {
+      if (!isMissingProviderSchema(inner)) throw inner;
+      rows = (await select("")).results ?? [];
+    }
   }
   const tags = await tagsFor(
     env,

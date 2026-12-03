@@ -1,3 +1,4 @@
+import type { LibrarySourceFilter } from "./generation-source";
 import { clampHistoryPageSize, DEFAULT_HISTORY_PAGE_SIZE } from "./user-settings";
 
 export type LibraryMedia = "" | "image" | "video" | "audio";
@@ -7,17 +8,32 @@ export type LibraryPage = {
   pageSize: number;
   tag: string;
   media: LibraryMedia;
+  /** Web app or API runs (#97). Empty is all. */
+  source?: LibrarySourceFilter;
+  /** With `source: "api"`, one token's runs. */
+  token?: string;
 };
 
 const BATCH_KEY = `CASE WHEN batch_id IS NOT NULL AND TRIM(batch_id) != '' THEN batch_id ELSE 'legacy' || char(0) || created_at || char(0) || mode || char(0) || IFNULL(media_type, '') || char(0) || model || char(0) || IFNULL(prompt, '') END`;
 
-function keyedAndMatched(profileId?: string | null): string {
+/**
+ * The source filter is written only when it is set, so the library still lists before
+ * migrations/0036_generation_source.sql adds the columns.
+ */
+function sourceClause(query: LibraryPage): { sql: string; binds: unknown[] } {
+  if (query.source === "web") return { sql: " AND source = 'web'", binds: [] };
+  if (query.source !== "api") return { sql: "", binds: [] };
+  if (query.token) return { sql: " AND source = 'api' AND api_token_id = ?", binds: [query.token] };
+  return { sql: " AND source = 'api'", binds: [] };
+}
+
+function keyedAndMatched(query: LibraryPage, profileId?: string | null): string {
   const profile = profileId ? " AND profile_id = ?" : "";
   return `keyed AS (
     SELECT id, created_at, ${BATCH_KEY} AS batch_key
     FROM generations
     WHERE user_id = ?${profile}
-      AND (? = '' OR media_type = ?)
+      AND (? = '' OR media_type = ?)${sourceClause(query).sql}
   ),
   matched AS (
     SELECT k.batch_key AS batch_key, MAX(k.created_at) AS newest
@@ -57,7 +73,16 @@ export function tagLikePattern(tag: string): string {
 
 function matchBinds(userId: string, query: LibraryPage, profileId?: string | null): unknown[] {
   const profile = profileId ? [profileId] : [];
-  return [userId, ...profile, query.media, query.media, query.tag ? "1" : "", userId, tagLikePattern(query.tag)];
+  return [
+    userId,
+    ...profile,
+    query.media,
+    query.media,
+    ...sourceClause(query).binds,
+    query.tag ? "1" : "",
+    userId,
+    tagLikePattern(query.tag),
+  ];
 }
 
 export function libraryCountSql(
@@ -66,7 +91,7 @@ export function libraryCountSql(
   profileId?: string | null,
 ): { sql: string; binds: unknown[] } {
   return {
-    sql: `WITH ${keyedAndMatched(profileId)}
+    sql: `WITH ${keyedAndMatched(query, profileId)}
       SELECT COUNT(*) AS total FROM matched`,
     binds: matchBinds(userId, query, profileId),
   };
@@ -81,7 +106,7 @@ export function libraryListSql(
   const profile = profileId ? " AND g.profile_id = ?" : "";
   const profileBind = profileId ? [profileId] : [];
   return {
-    sql: `WITH ${keyedAndMatched(profileId)},
+    sql: `WITH ${keyedAndMatched(query, profileId)},
       paged AS (
         SELECT batch_key FROM matched
         ORDER BY newest DESC, batch_key DESC

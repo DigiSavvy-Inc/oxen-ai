@@ -136,7 +136,18 @@ import {
   unsupportedReferenceMessage,
   videoSlotRequired,
   type GenerationListScope,
+  type ModelControls,
 } from "./schema";
+import {
+  acceptClientNote,
+  generationOrigin,
+  originJson,
+  parseLibrarySource,
+  parseLibraryToken,
+  rowSourceJson,
+  type SourceRow,
+} from "./generation-source";
+import { listSourceTokens, stampGenerationSource } from "./generation-source-store";
 import {
   captureLastFrameRequested,
   generationParamsForStorage,
@@ -804,7 +815,8 @@ function catalogForMode(all: OxenModel[], mode: GenerationMode | null): OxenMode
   return unionModelsById(filterModelsForMode(all, mode), featuredVideoFallbacks(mode));
 }
 
-type GenerationRow = {
+/** `source`, `api_token_*`, and `client_note` are missing before migration 0036 (web runs). */
+type GenerationRow = SourceRow & {
   id: string;
   user_id?: string;
   /** The remote job id for every provider, not only Oxen (see migrations/0035_providers.sql). */
@@ -894,6 +906,7 @@ function toGenerationJson(
     looks: looksFromParams(row.params_json),
     prompts: promptsFromParams(row.params_json),
     writtenPrompt: acceptBasePrompt(parseJobParams(row.params_json)?.studio_prompt),
+    ...rowSourceJson(row),
   };
 }
 
@@ -2471,6 +2484,51 @@ app.get("/api/models/:id", async (c) => {
   }
 });
 
+/**
+ * What a run would cost, without queueing anything (#97). Priced exactly as a token's cap prices
+ * /api/generate. Read-only; a token reaches it through the existing GET /api/models/* scope.
+ */
+app.get("/api/models/:id/estimate", async (c) => {
+  const user = await requireUser(c);
+  const apiKey = await requireOxenKey(user, c.env);
+  const modelId = c.req.param("id");
+  let controls = modelControlsOrEmpty({ id: modelId });
+  try {
+    controls = modelControlsOrEmpty(await getModel(apiKey, modelId));
+  } catch (err) {
+    console.error("model schema error", err);
+    const fallback = fallbackModelsFor(null).find((item) => item.id === modelId);
+    if (fallback?.request_schema) controls = modelControlsOrEmpty(fallback);
+  }
+  const read = (name: string) => c.req.query(name)?.trim() || undefined;
+  const count = Number(read("count") ?? 1);
+  const audio = read("audio");
+  const run = runSettings(controls, {
+    duration: read("duration"),
+    generate_audio: audio === "true" ? true : audio === "false" ? false : undefined,
+    num_generations: Number.isFinite(count) ? Math.min(4, Math.max(1, Math.round(count))) : 1,
+    quality: read("quality"),
+    resolution: read("resolution"),
+    draft: read("draft") === "true",
+    omni_reference_task_type: read("reference_task"),
+  });
+  const estimate = priceRun(controls, run);
+  const priced = tokenRunCents(estimate.amount) != null;
+  return c.json({
+    model: modelId,
+    priced,
+    amountUsd: priced ? estimate.amount : null,
+    label: estimate.label,
+    settings: {
+      count: run.count ?? 1,
+      duration: run.duration ?? null,
+      resolution: run.resolution ?? null,
+      quality: run.quality ?? null,
+      generateAudio: run.generateAudio ?? null,
+    },
+  });
+});
+
 app.get("/api/models", async (c) => {
   const user = await requireUser(c);
   const modeQuery = c.req.query("mode");
@@ -3183,6 +3241,8 @@ async function generateWithProvider(
   const now = Math.floor(Date.now() / 1000);
   const batchId = crypto.randomUUID();
   const profileId = await requestProfile(c, user);
+  // Tokens are refused above, so these rows are web runs; the origin is still the request's.
+  const origin = generationOrigin(c.get("apiToken"), null);
 
   const insertRow = async (id: string, jobId: string, status: string, host: string | null, paramsJson: string) => {
     // `oxen_generation_id` is the remote job id for every provider (migrations/0035_providers.sql).
@@ -3195,6 +3255,7 @@ async function generateWithProvider(
       .bind(id, user.id, jobId, provider.id, mode, job.model, job.prompt, status, media, rowParams, batchId, projectId, now, now)
       .run();
     await stampGenerationProfile(c.env.DB, user.id, id, profileId);
+    await stampGenerationSource(c.env.DB, user.id, [id], origin);
     return rowParams;
   };
 
@@ -3253,9 +3314,56 @@ async function generateWithProvider(
       progress: null as number | null,
       typicalSeconds: null as number | null,
       tags: [] as string[],
+      ...originJson(origin),
     });
   }
   return c.json({ generations: saved, quote: total, ...(warning ? { warning } : {}) });
+}
+
+/** The settings a run is priced on, kept to what the model allows, as /api/generate sends them. */
+function runSettings(
+  controls: ModelControls,
+  input: {
+    duration?: number | string;
+    generate_audio?: boolean;
+    num_generations?: number;
+    quality?: string;
+    resolution?: string;
+    draft?: boolean;
+    omni_reference_task_type?: string;
+  },
+  draftTaskId = "",
+) {
+  const useFallback = controls.slots.length === 0;
+  const referenceTask = pickCompatible(input.omni_reference_task_type, controls.referenceTask);
+  return {
+    duration: lockedDuration(controls.durationLock, referenceTask, controls.duration, input.duration),
+    generateAudio:
+      controls.generateAudio || useFallback
+        ? typeof input.generate_audio === "boolean"
+          ? input.generate_audio
+          : (controls.generateAudioDefault ?? undefined)
+        : undefined,
+    count: draftTaskId ? 1 : input.num_generations,
+    quality: pickCompatible(input.quality, controls.quality) ?? (useFallback ? input.quality : undefined),
+    resolution: lockedResolution(
+      !draftTaskId && input.draft === true,
+      controls.resolutionDraftLock,
+      pickCompatible(input.resolution, controls.resolution) ?? (useFallback ? input.resolution : undefined),
+    ),
+  };
+}
+
+/** What Studio prices a run at. A token's daily cap counts this same figure. */
+function priceRun(controls: ModelControls, run: ReturnType<typeof runSettings>) {
+  return estimateGenerationCost({
+    pricing: controls.pricing,
+    numGenerations: run.count ?? 1,
+    duration: run.duration,
+    generateAudio: run.generateAudio,
+    resolution: run.resolution,
+    quality: run.quality,
+  });
 }
 
 app.post("/api/generate", async (c) => {
@@ -3320,7 +3428,18 @@ app.post("/api/generate", async (c) => {
     estimated_cost?: unknown;
     /** The composer prompt before the looks were placed ahead of it. Recorded only. */
     base_prompt?: unknown;
+    /** What a token run is for, up to 120 characters (#97). Ignored on a cookie request. */
+    client_note?: unknown;
   }>();
+
+  // Where the run came from is how it signed in. A `source` field in the body is never read.
+  let clientNote: string | null = null;
+  if (c.get("apiToken")) {
+    const accepted = acceptClientNote(body.client_note);
+    if ("error" in accepted) throw new HTTPException(400, { message: accepted.error });
+    clientNote = accepted.note;
+  }
+  const origin = generationOrigin(c.get("apiToken"), clientNote);
 
   const providerId = body.provider === undefined || body.provider === null ? "oxen" : acceptProviderId(body.provider);
   if (!providerId) {
@@ -3613,21 +3732,14 @@ app.post("/api/generate", async (c) => {
       ? shots.map((shot, index) => `Shot ${index + 1}: ${shot.prompt}`).join("\n\n")
       : promptText;
 
-  // Resolved once so the payload and a token's price use the same settings.
-  const runDuration = lockedDuration(controls.durationLock, referenceTask, controls.duration, body.duration);
-  const runGenerateAudio =
-    controls.generateAudio || useFallback
-      ? typeof body.generate_audio === "boolean"
-        ? body.generate_audio
-        : (controls.generateAudioDefault ?? undefined)
-      : undefined;
-  const runCount = draftTaskId ? 1 : body.num_generations;
-  const runQuality = pickCompatible(body.quality, controls.quality) ?? (useFallback ? body.quality : undefined);
-  const runResolution = lockedResolution(
-    !draftTaskId && body.draft === true,
-    controls.resolutionDraftLock,
-    pickCompatible(body.resolution, controls.resolution) ?? (useFallback ? body.resolution : undefined),
-  );
+  // Resolved once so the payload, a token's price, and GET /api/models/:id/estimate agree.
+  const {
+    duration: runDuration,
+    generateAudio: runGenerateAudio,
+    count: runCount,
+    quality: runQuality,
+    resolution: runResolution,
+  } = runSettings(controls, body, draftTaskId);
 
   const payload = buildEnqueuePayload(meta.mediaType, {
     model: modelId,
@@ -3721,9 +3833,8 @@ app.post("/api/generate", async (c) => {
   const spendDay = utcDay();
   let reservedCents = 0;
   if (apiToken) {
-    const estimate = estimateGenerationCost({
-      pricing: controls.pricing,
-      numGenerations: runCount ?? 1,
+    const estimate = priceRun(controls, {
+      count: runCount,
       duration: runDuration,
       generateAudio: runGenerateAudio,
       resolution: runResolution,
@@ -3840,8 +3951,16 @@ app.post("/api/generate", async (c) => {
       progress: null as number | null,
       typicalSeconds: null as number | null,
       tags: [] as string[],
+      ...originJson(origin),
     });
   }
+  // Every output of the request shares one origin.
+  await stampGenerationSource(
+    c.env.DB,
+    user.id,
+    saved.map((item) => item.id),
+    origin,
+  );
 
   try {
     await saveStudioSettings(c.env.DB, user.id, {
@@ -3907,7 +4026,13 @@ app.get("/api/generations", async (c) => {
   }
   const keyFor = providerKeyResolver(c.env.DB, user, c.env.ENCRYPTION_KEY);
   const profileId = await requestProfile(c, user);
-  let pageMeta: { page: number; pageSize: number; total: number; tags: string[] } | null = null;
+  let pageMeta: {
+    page: number;
+    pageSize: number;
+    total: number;
+    tags: string[];
+    sourceTokens: { id: string; name: string }[];
+  } | null = null;
   let rows: { results?: GenerationRow[] };
   if (scope === "library") {
     const query = parseLibraryPage(
@@ -3916,6 +4041,8 @@ app.get("/api/generations", async (c) => {
       c.req.query("tag"),
       c.req.query("media"),
     );
+    query.source = parseLibrarySource(c.req.query("source"));
+    query.token = parseLibraryToken(c.req.query("token"), query.source);
     const count = libraryCountSql(user.id, query, profileId);
     const totalRow = await c.env.DB.prepare(count.sql).bind(...count.binds).first<{ total: number }>();
     const list = libraryListSql(user.id, query, profileId);
@@ -3925,6 +4052,7 @@ app.get("/api/generations", async (c) => {
       pageSize: query.pageSize,
       total: Number(totalRow?.total ?? 0),
       tags: await listLibraryTags(c.env, user.id),
+      sourceTokens: await listSourceTokens(c.env.DB, user.id, profileId),
     };
   } else if (scope === "active") {
     const binds = profileId ? [user.id, profileId] : [user.id];

@@ -63,6 +63,7 @@ describe("GET /api/generations", () => {
       pageSize: 36,
       total: 0,
       tags: [],
+      sourceTokens: [],
     });
     const listQuery = sql.find((query) => query.includes("LIMIT ?"));
     expect(listQuery).toBeTruthy();
