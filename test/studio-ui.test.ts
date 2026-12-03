@@ -1065,8 +1065,14 @@ describe("in-gallery version expand", () => {
     expect(preview).toContain("<StagedStill");
     expect(preview).toContain("thumb={item.thumbUrl}");
     expect(preview).toContain("full={item.resultUrl}");
-    expect(preview).toContain("<StagedVideo");
-    expect(preview).toContain("poster={item.thumbUrl || item.lastFrameUrl}");
+    expect(preview).toContain("<EnlargedVideo");
+    expect(preview).toContain("thumbUrl={item.thumbUrl}");
+    expect(preview).toContain("lastFrameUrl={item.lastFrameUrl}");
+    expect(preview).not.toContain("<StagedVideo");
+    expect(sidebar).toContain('preview.mediaType !== "video"');
+    expect(sidebar).toContain("togglePlayback");
+    expect(sidebar).toContain('aria-label={');
+    expect(sidebar).toContain('"Play video"');
     expect(sidebar).toContain("poster: item.thumbUrl || item.lastFrameUrl || null");
     expect(media).toContain("<StagedStill");
     expect(media).toContain("thumb={poster}");
@@ -1120,8 +1126,9 @@ describe("library history layout", () => {
     expect(css).toContain(".history-tile-square > .history-count");
     expect(css).toContain(".history-prompt-row");
     expect(css).toContain(".history-model-pill");
-    expect(css).toMatch(/\.history-tile-media > \.history-play\s*\{[^}]*top:\s*50%/);
-    expect(css).toMatch(/\.history-tile-media > \.history-play\s*\{[^}]*left:\s*50%/);
+    expect(css).toMatch(/\.history-tile-media > \.history-play[\s\S]{0,80}\{[^}]*top:\s*50%/);
+    expect(css).toMatch(/\.history-tile-media > \.history-play[\s\S]{0,80}\{[^}]*left:\s*50%/);
+    expect(css).toMatch(/\.history-video-stage > \.history-play[\s\S]{0,40}\{[^}]*pointer-events:\s*none/);
     expect(css).toMatch(/\.history-expand-preview \.history-play\s*\{[^}]*width:\s*52px/);
     expect(css).toContain(".history-version.is-current::after");
     expect(css).toContain("box-shadow: inset 0 0 0 3px var(--text)");

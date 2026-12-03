@@ -1223,6 +1223,10 @@ button.history-expand-preview {
   cursor: zoom-in;
 }
 
+.history-expand-preview.is-video {
+  cursor: pointer;
+}
+
 .history-expand-preview .history-tile-media,
 .history-version .history-tile-media {
   position: absolute;
@@ -1245,6 +1249,75 @@ button.history-expand-preview {
 .history-expand-preview video,
 .history-version video {
   pointer-events: none;
+}
+
+/* The opened clip keeps its shape. A soft copy of the still fills the square behind it.
+   The still and the video ignore hits so a click reaches Play on the preview. */
+.history-expand-preview .history-video-stage {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: transparent;
+}
+
+.history-expand-preview .history-video-wash {
+  position: absolute;
+  inset: -40%;
+  z-index: 0;
+  width: 180%;
+  height: 180%;
+  max-width: none;
+  max-height: none;
+  object-fit: cover;
+  filter: blur(40px);
+  pointer-events: none;
+  user-select: none;
+}
+
+.history-expand-preview .history-video-picture,
+.history-expand-preview .history-video-stage video.history-video-fit {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  object-fit: contain;
+  background: transparent;
+  pointer-events: none;
+}
+
+.history-expand-preview .history-video-stage.is-sized .history-video-picture,
+.history-expand-preview .history-video-stage.is-sized video.history-video-fit {
+  inset: auto;
+  top: 50%;
+  left: 0;
+  width: 100%;
+  height: auto;
+  max-height: 100%;
+  aspect-ratio: var(--clip-ratio, 1);
+  transform: translateY(-50%);
+}
+
+.history-expand-preview .history-video-stage.is-sized.is-tall .history-video-picture,
+.history-expand-preview .history-video-stage.is-sized.is-tall video.history-video-fit {
+  top: 0;
+  left: 50%;
+  width: auto;
+  height: 100%;
+  max-width: 100%;
+  transform: translateX(-50%);
+}
+
+.history-expand-preview .history-video-stage video.history-video-fit {
+  z-index: 1;
+  opacity: 0;
+}
+
+.history-expand-preview .history-video-stage.is-playing video.history-video-fit {
+  opacity: 1;
 }
 
 /* Pinned to the bottom of the library while its group is on screen, so the actions stay in
@@ -1563,7 +1636,8 @@ button.history-expand-preview {
   line-height: 1.4;
 }
 
-.history-tile-media > .history-play {
+.history-tile-media > .history-play,
+.history-video-stage > .history-play {
   position: absolute;
   inset: auto;
   top: 50%;
