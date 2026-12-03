@@ -377,10 +377,10 @@ describe("VideoRouter enqueue", () => {
 describe("provider jobs from the composer", () => {
   const provider = getProvider("videorouter");
 
-  it("is video only and needs a model and a prompt", () => {
-    expect(providerJobFromBody({ mode: "text-to-image", model: "m", prompt: "p" }, provider)).toEqual({
+  it("never runs chat and needs a model and a prompt", () => {
+    expect(providerJobFromBody({ mode: "chat", model: "m", prompt: "p" }, provider)).toEqual({
       ok: false,
-      message: "VideoRouter runs video modes only",
+      message: "VideoRouter runs image, video, audio modes only",
     });
     expect(providerJobFromBody({ mode: "text-to-video", prompt: "p" }, provider).ok).toBe(false);
     expect(providerJobFromBody({ mode: "text-to-video", model: "m" }, provider).ok).toBe(false);
@@ -467,7 +467,7 @@ describe("VideoRouter keys and settings", () => {
       settings: {},
       canCancel: false,
       quotes: true,
-      kinds: ["video"],
+      kinds: ["image", "video", "audio"],
     });
     expect(JSON.stringify(listed)).not.toContain("llmr_sk_secret");
     expect(await readProviderSettings(db, TEST_USER.id, "videorouter")).toEqual({});

@@ -45,6 +45,13 @@
   "images": {
     "binding": "IMAGES"
   },
+  // VideoRouter image and audio calls answer in the same request, so Studio makes them from this
+  // object's alarm (up to 15 minutes), not from the browser's request (#94). A closed page cannot
+  // lose a paid file. Created on deploy; nothing to set up by hand.
+  "durable_objects": {
+    "bindings": [{ "name": "INLINE_RUNNER", "class_name": "InlineRunner" }]
+  },
+  "migrations": [{ "tag": "v1-inline-runner", "new_sqlite_classes": ["InlineRunner"] }],
   // Poll in-flight Oxen jobs so home-screen PWAs can get a push when a
   // generation finishes even if the app is closed.
   "triggers": {

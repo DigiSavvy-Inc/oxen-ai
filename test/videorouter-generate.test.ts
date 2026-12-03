@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { SESSION_COOKIE } from "../worker/auth";
-import { app } from "../worker/index";
+import { app, InlineRunner } from "../worker/index";
 import { saveProviderKey } from "../worker/providers/keys";
 import { resetVideoRouterModelCache } from "../worker/providers/videorouter";
 import type { Env } from "../worker/types";
@@ -167,7 +167,7 @@ describe("/api/generate on VideoRouter", () => {
     expect(JSON.parse(String(row.params_json))).toMatchObject({ studio_host: "toapis" });
   });
 
-  it("a full run has no warning", async () => {
+  it("a full run has no warning (video)", async () => {
     const { env } = await setup();
     let posts = 0;
     globalThis.fetch = (async (input: RequestInfo | URL) => {
@@ -182,5 +182,336 @@ describe("/api/generate on VideoRouter", () => {
     const body = (await res.json()) as { generations: unknown[]; warning?: string };
     expect(body.generations).toHaveLength(2);
     expect(body.warning).toBeUndefined();
+  });
+});
+
+// Images and audio (#94) answer in the same request. Every row is on record before the call is
+// paid for, the file lands in the user's R2, and the real charge is kept when VideoRouter says it.
+
+function post(env: Env, body: Record<string, unknown>) {
+  return app.request(
+    `${ORIGIN}/api/generate`,
+    {
+      method: "POST",
+      headers: { Cookie: `${SESSION_COOKIE}=${SESSION}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ provider: "videorouter", ...body }),
+    },
+    env,
+  );
+}
+
+const PNG_B64 = btoa(String.fromCharCode(0x89, 0x50, 0x4e, 0x47, 1, 2, 3));
+const IMAGE_QUOTE = { estimated_cost_usd: 0.04, max_cost_usd: 0.04, request_check: { accepted: true } };
+
+type GenJson = {
+  id: string;
+  status: string;
+  resultKey: string | null;
+  actualCostUsd: number | null;
+  oxenGenerationId: string;
+};
+
+async function setupWithMedia() {
+  const { db, raw } = openDb();
+  await saveProviderKey(db, USER, "videorouter", "llmr_sk_test", TEST_SECRET);
+  const media = createMockR2();
+  const env: Env = createEnv({ DB: db, MEDIA: media.bucket, GITHUB_ADMINS: String(GITHUB_ID) });
+  return { env, raw, store: media.store };
+}
+
+describe("/api/generate for VideoRouter images and audio", () => {
+  it("saves a finished image to R2 with its real charge", async () => {
+    const { env, raw, store } = await setupWithMedia();
+    const keys: (string | null)[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/pricing/estimate")) return Response.json(IMAGE_QUOTE);
+      if (url.endsWith("/v1/images")) {
+        keys.push(new Headers(init?.headers).get("idempotency-key"));
+        // usage.cost is before the fee; the header is the real charge.
+        return Response.json(
+          { id: "fal:img_1", data: [{ b64_json: PNG_B64, url: null, media_type: "image/png" }], usage: { cost: 0.0461 } },
+          { headers: { "x-llmrouter-cost-usd": "0.047253" } },
+        );
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    }) as typeof fetch;
+
+    const res = await post(env, { mode: "text-to-image", model: "img", prompt: "a fox", num_generations: 2 });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { generations: GenJson[]; quote: { estimateUsd: number } };
+    expect(body.generations).toHaveLength(2);
+    for (const gen of body.generations) {
+      expect(gen).toMatchObject({ status: "succeeded", actualCostUsd: 0.047253, oxenGenerationId: "fal:img_1" });
+      expect(gen.resultKey).toMatch(/^u\/u1\/results\//);
+    }
+    // One Idempotency-Key per output, never shared.
+    expect(new Set(keys).size).toBe(2);
+    expect(body.quote.estimateUsd).toBeCloseTo(0.08, 4);
+    expect([...store.keys()].filter((key) => key.includes("/results/"))).toHaveLength(2);
+    const rows = raw.prepare(`SELECT batch_id, media_type, params_json FROM generations`).all() as Row[];
+    expect(new Set(rows.map((row) => row.batch_id)).size).toBe(1);
+    expect(rows.every((row) => row.media_type === "image")).toBe(true);
+    expect(JSON.parse(String(rows[0]!.params_json))).toMatchObject({ studio_cost: 0.08 });
+  });
+
+  it("follows a slow image on the poll path after the handoff", async () => {
+    const { env, raw } = await setupWithMedia();
+    let polled = false;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/pricing/estimate")) return Response.json(IMAGE_QUOTE);
+      if (url.endsWith("/v1/images")) return Response.json({ id: "fal:img_9", status: "processing" }, { status: 202 });
+      if (url.endsWith("/v1/images/fal%3Aimg_9")) {
+        polled = true;
+        return Response.json(
+          { data: [{ b64_json: PNG_B64 }], usage: { cost: 0.0488 } },
+          { headers: { "x-llmrouter-cost-usd": "0.05" } },
+        );
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    }) as typeof fetch;
+
+    const res = await post(env, { mode: "text-to-image", model: "img", prompt: "a fox" });
+    const [gen] = ((await res.json()) as { generations: GenJson[] }).generations;
+    expect(gen).toMatchObject({ status: "running", oxenGenerationId: "fal:img_9" });
+
+    const poll = await app.request(
+      `${ORIGIN}/api/generations/${gen!.id}`,
+      { headers: { Cookie: `${SESSION_COOKIE}=${SESSION}` } },
+      env,
+    );
+    const after = ((await poll.json()) as { generation: GenJson }).generation;
+    expect(polled).toBe(true);
+    expect(after).toMatchObject({ status: "succeeded", actualCostUsd: 0.05 });
+    expect(after.resultKey).toMatch(/^u\/u1\/results\//);
+    expect(raw.prepare(`SELECT result_key FROM generations`).get()).toMatchObject({ result_key: after.resultKey });
+  });
+
+  it("runs a speech job with its voice and keeps the quote as the estimate", async () => {
+    const { env, raw } = await setupWithMedia();
+    const sent: Record<string, unknown>[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/models")) {
+        return Response.json({ data: [{ id: "tts", type: "speech", endpoint: "/v1/audio/speech" }] });
+      }
+      if (url.endsWith("/pricing/estimate")) return Response.json({ estimated_cost_usd: 0.002 });
+      if (url.endsWith("/v1/audio/speech")) {
+        sent.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+        return new Response(new Uint8Array([1, 2, 3]), { headers: { "content-type": "audio/mpeg" } });
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    }) as typeof fetch;
+
+    const res = await post(env, { mode: "text-to-audio", model: "tts", prompt: "Hello", voice: "nova" });
+    expect(res.status).toBe(200);
+    const [gen] = ((await res.json()) as { generations: GenJson[] }).generations;
+    expect(gen).toMatchObject({ status: "succeeded", actualCostUsd: null });
+    expect(sent[0]).toMatchObject({ model: "tts", input: "Hello", voice: "nova" });
+    const row = raw.prepare(`SELECT media_type, params_json FROM generations`).get() as Row;
+    expect(row.media_type).toBe("audio");
+    expect(JSON.parse(String(row.params_json))).toMatchObject({ studio_cost: 0.002, voice: "nova" });
+  });
+
+  it("runs a job priced only after it finishes, with no estimate on record", async () => {
+    const { env, raw } = await setupWithMedia();
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/pricing/estimate")) {
+        return Response.json({ estimated_cost_usd: null, notes: "Token-billed; settled at cost" });
+      }
+      // No charge header: usage.cost plus the 2.5% fee.
+      return Response.json({ data: [{ b64_json: PNG_B64 }], usage: { cost: 0.0123 } });
+    }) as typeof fetch;
+
+    const res = await post(env, { mode: "text-to-image", model: "img", prompt: "a fox" });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { generations: GenJson[]; quote: { estimateUsd: number | null } };
+    expect(body.quote.estimateUsd).toBeNull();
+    expect(body.generations[0]).toMatchObject({ status: "succeeded" });
+    expect(body.generations[0]!.actualCostUsd).toBeCloseTo(0.0123 * 1.025, 6);
+    const params = JSON.parse(String((raw.prepare(`SELECT params_json FROM generations`).get() as Row).params_json));
+    expect(params).not.toHaveProperty("studio_cost");
+  });
+
+  it("keeps the outputs that were made, fails the refused one at $0, and prices only what was made", async () => {
+    const { env, raw } = await setupWithMedia();
+    let posts = 0;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/pricing/estimate")) return Response.json(IMAGE_QUOTE);
+      posts += 1;
+      if (posts === 2) return Response.json({ error: { message: "Insufficient balance" } }, { status: 402 });
+      return Response.json({ data: [{ b64_json: PNG_B64 }], usage: { cost: 0.04 } });
+    }) as typeof fetch;
+
+    const res = await post(env, { mode: "text-to-image", model: "img", prompt: "a fox", num_generations: 3 });
+    const body = (await res.json()) as { generations: GenJson[]; warning?: string };
+    expect(body.generations).toHaveLength(3);
+    expect(body.warning).toBeUndefined();
+    const rows = raw.prepare(`SELECT status, error_message, actual_cost_usd, params_json FROM generations`).all() as Row[];
+    expect(rows.filter((row) => row.status === "succeeded")).toHaveLength(2);
+    // The refused output stays on record in VideoRouter's own words, charged nothing.
+    expect(rows.filter((row) => row.status === "failed")).toEqual([
+      expect.objectContaining({ error_message: "Insufficient balance", actual_cost_usd: 0 }),
+    ]);
+    for (const row of rows) expect(JSON.parse(String(row.params_json)).studio_cost).toBeCloseTo(0.08, 4);
+  });
+
+  it("says why on the job when every output is refused", async () => {
+    const { env, raw } = await setupWithMedia();
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      if (String(input).endsWith("/pricing/estimate")) return Response.json(IMAGE_QUOTE);
+      return Response.json({ error: { message: "Insufficient balance" } }, { status: 402 });
+    }) as typeof fetch;
+
+    const res = await post(env, { mode: "text-to-image", model: "img", prompt: "a fox" });
+    expect(res.status).toBe(200);
+    expect(raw.prepare(`SELECT status, error_message, actual_cost_usd FROM generations`).get()).toEqual({
+      status: "failed",
+      error_message: "Insufficient balance",
+      actual_cost_usd: 0,
+    });
+  });
+
+  it("keeps a row that got no answer at all, and says it may have run", async () => {
+    const { env, raw } = await setupWithMedia();
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      if (String(input).endsWith("/pricing/estimate")) return Response.json(IMAGE_QUOTE);
+      throw new TypeError("network down");
+    }) as typeof fetch;
+
+    const res = await post(env, { mode: "text-to-image", model: "img", prompt: "a fox" });
+    expect(res.status).toBe(200);
+    const row = raw.prepare(`SELECT status, error_message FROM generations`).get() as Row;
+    expect(row.status).toBe("failed");
+    expect(String(row.error_message)).toContain("cannot tell whether this job was charged");
+  });
+
+  it("needs an image in Image → Image", async () => {
+    const { env } = await setupWithMedia();
+    const res = await post(env, { mode: "image-to-image", model: "img", prompt: "a fox" });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: string }).error).toBe("Add an image for this mode");
+  });
+});
+
+/** A Durable Object state with in-memory storage, for the inline runner. */
+function fakeRunner(env: Env) {
+  const store = new Map<string, unknown>();
+  let alarmAt: number | null = null;
+  const state = {
+    storage: {
+      get: async (key: string) => store.get(key),
+      put: async (key: string, value: unknown) => {
+        store.set(key, structuredClone(value));
+      },
+      setAlarm: async (at: number) => {
+        alarmAt = at;
+      },
+      deleteAll: async () => {
+        store.clear();
+      },
+    },
+  };
+  const runner = new InlineRunner(state as unknown as DurableObjectState, env);
+  const namespace = {
+    newUniqueId: () => ({}),
+    get: () => ({ fetch: (url: string, init?: RequestInit) => runner.fetch(new Request(url, init)) }),
+  };
+  env.INLINE_RUNNER = namespace as unknown as DurableObjectNamespace;
+  return { runner, store, alarmAt: () => alarmAt };
+}
+
+describe("the inline runner keeps paid results when the page goes away", () => {
+  function imageFetch(counter: { posts: number }) {
+    return (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/pricing/estimate")) return Response.json(IMAGE_QUOTE);
+      if (url.endsWith("/v1/images")) {
+        counter.posts += 1;
+        return Response.json({ data: [{ b64_json: PNG_B64 }] }, { headers: { "x-llmrouter-cost-usd": "0.041" } });
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    }) as typeof fetch;
+  }
+
+  it("answers before VideoRouter is called, and the alarm makes and saves the file", async () => {
+    const { env, raw } = await setupWithMedia();
+    const { runner, alarmAt } = fakeRunner(env);
+    const counter = { posts: 0 };
+    globalThis.fetch = imageFetch(counter);
+
+    const res = await post(env, { mode: "text-to-image", model: "img", prompt: "a fox" });
+    expect(res.status).toBe(200);
+    const [gen] = ((await res.json()) as { generations: GenJson[] }).generations;
+    // The browser's request only records the job; nothing paid has run yet.
+    expect(gen).toMatchObject({ status: "running" });
+    expect(gen!.oxenGenerationId).toMatch(/^inline-/);
+    expect(counter.posts).toBe(0);
+    expect(alarmAt()).not.toBeNull();
+
+    await runner.alarm();
+    expect(counter.posts).toBe(1);
+    const row = raw.prepare(`SELECT status, result_key, actual_cost_usd FROM generations`).get() as Row;
+    expect(row).toMatchObject({ status: "succeeded", actual_cost_usd: 0.041 });
+    expect(String(row.result_key)).toMatch(/^u\/u1\/results\//);
+
+    // The batch is gone once it is done: another alarm sends nothing.
+    await runner.alarm();
+    expect(counter.posts).toBe(1);
+  });
+
+  it("never sends a paid call twice when the alarm is retried after it started", async () => {
+    const { env, raw } = await setupWithMedia();
+    const { runner, store } = fakeRunner(env);
+    const counter = { posts: 0 };
+    globalThis.fetch = imageFetch(counter);
+
+    await post(env, { mode: "text-to-image", model: "img", prompt: "a fox" });
+    // The object restarted after marking the batch started, mid-call.
+    store.set("started", true);
+    await runner.alarm();
+    expect(counter.posts).toBe(0);
+    const row = raw.prepare(`SELECT status, error_message FROM generations`).get() as Row;
+    expect(row.status).toBe("failed");
+    expect(String(row.error_message)).toContain("may still have charged");
+  });
+
+  it("keeps a polled base64 image running when R2 fails, and saves it on the next poll", async () => {
+    const { env, raw } = await setupWithMedia();
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/pricing/estimate")) return Response.json(IMAGE_QUOTE);
+      if (url.endsWith("/v1/images")) return Response.json({ id: "fal:img_7" }, { status: 202 });
+      if (url.endsWith("/v1/images/fal%3Aimg_7")) {
+        return Response.json({ data: [{ b64_json: PNG_B64 }] }, { headers: { "x-llmrouter-cost-usd": "0.03" } });
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    }) as typeof fetch;
+    const created = await post(env, { mode: "text-to-image", model: "img", prompt: "a fox" });
+    const [gen] = ((await created.json()) as { generations: GenJson[] }).generations;
+
+    const put = env.MEDIA.put.bind(env.MEDIA);
+    env.MEDIA.put = (async () => {
+      throw new Error("R2 down");
+    }) as typeof env.MEDIA.put;
+    const pollOnce = async () => {
+      const res = await app.request(
+        `${ORIGIN}/api/generations/${gen!.id}`,
+        { headers: { Cookie: `${SESSION_COOKIE}=${SESSION}` } },
+        env,
+      );
+      return ((await res.json()) as { generation: GenJson }).generation;
+    };
+    // Not saved, so not done: the row stays running and the file is fetched again.
+    expect(await pollOnce()).toMatchObject({ status: "running", resultKey: null });
+    expect(raw.prepare(`SELECT status, result_key FROM generations`).get()).toEqual({ status: "running", result_key: null });
+
+    env.MEDIA.put = put;
+    const after = await pollOnce();
+    expect(after).toMatchObject({ status: "succeeded", actualCostUsd: 0.03 });
+    expect(after.resultKey).toMatch(/^u\/u1\/results\//);
   });
 });

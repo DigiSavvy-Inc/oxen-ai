@@ -1,4 +1,6 @@
 import {
+  isInlineJobId,
+  pollInline,
   PROVIDER_LABELS,
   ProviderApiError,
   ProviderPartialEnqueue,
@@ -8,21 +10,40 @@ import {
   type ProviderJob,
   type ProviderPoll,
   type ProviderQuote,
+  type ProviderRun,
   type ProviderSettings,
 } from "./types";
 
 /**
- * VideoRouter (#92), video only. https://videorouter.sh/docs/api-reference
+ * VideoRouter (#92 video, #94 images and audio). https://videorouter.sh/docs/api-reference
  *
- * Every job is charged in full at creation and refunded on failure. There is no `n`, no cancel,
- * no moderation fields, and no face input. Outputs are kept 30 days; Studio archives them to R2.
- * The mappers below are pure and exported for tests.
+ * Every video job is charged in full at creation and refunded on failure. There is no `n`, no
+ * cancel, no moderation fields, and no face input. Outputs are kept 30 days; Studio archives them
+ * to R2. The mappers below are pure and exported for tests.
+ *
+ * Images and audio answer in the same request (`run`). Studio makes that call from a Durable
+ * Object alarm (InlineRunner in worker/index.ts), not from the browser's request, so a closed page
+ * cannot lose a paid file. Images wait at most IMAGE_MAX_WAIT_SEC and then hand off to a job id the
+ * poll path follows; audio comes back as the file's bytes.
+ *
+ * The real charge, fee included, is the `x-llmrouter-cost-usd` response header on images, speech,
+ * and sound effects. An image body's `usage.cost` is the price before the fee.
  */
 
 export const VIDEOROUTER_BASE = "https://videorouter.sh/v1";
 export const VIDEOROUTER_KEY_PREFIX = "llmr_sk_";
 export const VIDEOROUTER_BILLING_URL = "https://videorouter.sh/billing";
 export const VIDEOROUTER_MAX_COUNT = 4;
+
+/**
+ * How long an image call waits before VideoRouter hands it off to a job id (it allows 10–270).
+ * Short, so a slow image finishes on the existing poll path instead of holding the runner.
+ */
+export const IMAGE_MAX_WAIT_SEC = 20;
+/** VideoRouter's platform fee on top of a model's rate. */
+export const VIDEOROUTER_FEE_RATE = 0.025;
+/** The response header with the real charge in USD, fee included. */
+export const VIDEOROUTER_COST_HEADER = "x-llmrouter-cost-usd";
 
 const MODEL_CACHE_MS = 5 * 60 * 1000;
 const DOWNLOAD_MS = 60_000;
@@ -32,8 +53,8 @@ const MAX_REDIRECTS = 5;
 export class VideoRouterError extends ProviderApiError {
   override name = "VideoRouterError";
   readonly status: number;
-  constructor(message: string, status: number) {
-    super(message);
+  constructor(message: string, status: number, opts: { mayHaveCharged?: boolean } = {}) {
+    super(message, opts);
     this.status = status;
   }
 }
@@ -42,6 +63,22 @@ export class VideoRouterError extends ProviderApiError {
 // Models
 
 export type VideoRouterRates = Record<string, number>;
+
+/** The model types Studio runs, from `GET /models` `type`. */
+export type VideoRouterKind = "video" | "image" | "speech" | "music" | "sfx";
+
+/** The endpoint each type is listed with. A model on any other endpoint is not one Studio runs. */
+export const VIDEOROUTER_ENDPOINTS: Record<VideoRouterKind, string> = {
+  video: "/v1/videos",
+  image: "/v1/images",
+  speech: "/v1/audio/speech",
+  music: "/v1/audio/music",
+  sfx: "/v1/audio/sfx",
+};
+
+export function isAudioKind(kind: VideoRouterKind | null | undefined): kind is "speech" | "music" | "sfx" {
+  return kind === "speech" || kind === "music" || kind === "sfx";
+}
 
 export type VideoRouterModel = {
   id: string;
@@ -71,7 +108,14 @@ export type VideoRouterModel = {
 export type VideoRouterControls = {
   modelId: string;
   label: string;
-  /** Rate keys, e.g. 480p, 720p. Null when the model has one flat rate (`*`). */
+  /** What the model makes. Missing (lists cached before #94) means video. */
+  kind?: VideoRouterKind;
+  /** What one rate is for: second, image, song, 1m_characters. Missing means second. */
+  unit?: string | null;
+  /**
+   * Video: rate keys, e.g. 480p, 720p. Image: the sizes its rate card prices, as `imageSizeOptions`
+   * reads them (2K, or 1024x1024/high). Null when the model has one flat rate (`*`).
+   */
   resolutions: string[] | null;
   duration: { min: number; max: number; step: number } | null;
   aspectRatios: string[] | null;
@@ -107,6 +151,19 @@ export function videoModelsFromList(data: unknown): VideoRouterModel[] {
   );
 }
 
+/** Every model Studio runs: video, image, speech, music, and sound effects, each on its own endpoint. */
+export function studioModelsFromList(data: unknown): VideoRouterModel[] {
+  const list = (data as { data?: unknown } | null)?.data;
+  if (!Array.isArray(list)) return [];
+  return list.filter((entry): entry is VideoRouterModel => {
+    if (!entry || typeof entry !== "object") return false;
+    const model = entry as VideoRouterModel;
+    if (typeof model.id !== "string" || typeof model.type !== "string") return false;
+    const endpoint = (VIDEOROUTER_ENDPOINTS as Record<string, string | undefined>)[model.type];
+    return endpoint != null && model.endpoint === endpoint;
+  });
+}
+
 /** Resolution order for display: by the number in the name, then by name. */
 function resolutionOrder(a: string, b: string): number {
   const na = Number.parseInt(a, 10);
@@ -115,14 +172,57 @@ function resolutionOrder(a: string, b: string): number {
   return a.localeCompare(b);
 }
 
+function modelKind(model: Pick<VideoRouterModel, "type">): VideoRouterKind {
+  const type = model.type;
+  return type === "image" || type === "speech" || type === "music" || type === "sfx" ? type : "video";
+}
+
+const K_RESOLUTION = /^\d+(\.\d+)?K$/i;
+const PIXEL_SIZE = /^\d+x\d+$/i;
+
+/**
+ * The size choices an image model's rate card prices. Its keys are not plain resolutions: "*"
+ * (one flat rate), "2K/standard" (resolution/quality), or "1024x1024/high" (size/quality). A K
+ * resolution is offered as the part before "/" (VideoRouter prices `resolution: "2K"` at the 2K
+ * rate, and silently prices a raw "2K/standard" at the default). A pixel size is offered whole and
+ * goes out as `size` and `quality` (`imageSizeFields`). Any other key shape is not offered.
+ */
+export function imageSizeOptions(rateKeys: readonly string[]): string[] {
+  const options = new Set<string>();
+  for (const raw of rateKeys) {
+    const [head = "", quality] = raw.trim().split("/");
+    if (K_RESOLUTION.test(head)) options.add(head.toUpperCase());
+    else if (PIXEL_SIZE.test(head)) options.add(quality ? `${head.toLowerCase()}/${quality}` : head.toLowerCase());
+  }
+  return [...options].sort(resolutionOrder);
+}
+
+/** The request fields for an image size option: `resolution`, or `size` (and `quality`). Never the raw key. */
+export function imageSizeFields(option: string | null | undefined): Record<string, string> {
+  const [head = "", quality] = (option?.trim() ?? "").split("/");
+  if (PIXEL_SIZE.test(head)) return quality ? { size: head.toLowerCase(), quality } : { size: head.toLowerCase() };
+  if (K_RESOLUTION.test(head)) return { resolution: head.toUpperCase() };
+  return {};
+}
+
+/**
+ * Image and audio models list no capabilities, so they get no controls beyond what their rate card
+ * names: an image model gets the sizes its rates are keyed by (`imageSizeOptions`). Audio has none.
+ */
 export function controlsFromVideoRouterModel(model: VideoRouterModel): VideoRouterControls {
+  const kind = modelKind(model);
   const caps = model.capabilities ?? {};
   const rates: VideoRouterRates = {};
   for (const [key, value] of Object.entries(model.pricing?.rates ?? {})) {
     const rate = finiteNumber(value);
     if (rate != null && rate >= 0) rates[key] = rate;
   }
-  const resolutions = Object.keys(rates).filter((key) => key !== "*").sort(resolutionOrder);
+  const resolutions = isAudioKind(kind)
+    ? []
+    : kind === "image"
+      ? imageSizeOptions(Object.keys(rates))
+      : Object.keys(rates).filter((key) => key !== "*").sort(resolutionOrder);
+  const unit = typeof model.pricing?.unit === "string" && model.pricing.unit.trim() ? model.pricing.unit.trim() : null;
   const span = caps.duration_secs;
   const min = finiteNumber(span?.min);
   const max = finiteNumber(span?.max);
@@ -139,6 +239,8 @@ export function controlsFromVideoRouterModel(model: VideoRouterModel): VideoRout
   return {
     modelId: model.id,
     label: model.name?.trim() || model.id,
+    kind,
+    unit,
     resolutions: resolutions.length > 0 ? resolutions : null,
     duration:
       min != null && max != null && max >= min ? { min, max, step: step != null && step > 0 ? step : 1 } : null,
@@ -182,6 +284,67 @@ export function videoRouterBody(job: ProviderJob, settings: ProviderSettings): R
   if (references.length > 0) body.input_references = references;
   body.provider = providerRouting(settings);
   return body;
+}
+
+/**
+ * One image request (POST /v1/images) for one output. `n` stays 1: with more, VideoRouter answers a
+ * slow job with a timeout error instead of a job id. `on_timeout` is always "handoff", never
+ * "fallback" (that can charge for two jobs). A quote leaves out the wait settings.
+ */
+export function imageRouterBody(
+  job: ProviderJob,
+  settings: ProviderSettings,
+  opts: { forQuote?: boolean } = {},
+): Record<string, unknown> {
+  const body: Record<string, unknown> = { model: job.model.trim(), prompt: job.prompt.trim(), n: 1 };
+  Object.assign(body, imageSizeFields(job.resolution));
+  if (job.aspectRatio) body.aspect_ratio = job.aspectRatio;
+  if (job.images.length > 0) {
+    body.input_references = job.images.map((url) => ({ type: "image_url" as const, image_url: { url } }));
+  }
+  if (!opts.forQuote) {
+    body.max_wait_sec = IMAGE_MAX_WAIT_SEC;
+    body.on_timeout = "handoff";
+  }
+  body.provider = providerRouting(settings);
+  return body;
+}
+
+/**
+ * One audio request. Speech reads `input` (and a `voice` when one is set; some models have a
+ * default). Music and sound effects read `prompt`, and `duration` in seconds when one is set;
+ * without it the model's default applies (the estimate's notes say what it assumed).
+ */
+export function audioRouterBody(
+  kind: "speech" | "music" | "sfx",
+  job: ProviderJob,
+  settings: ProviderSettings,
+): Record<string, unknown> {
+  const body: Record<string, unknown> = { model: job.model.trim() };
+  if (kind === "speech") {
+    body.input = job.prompt.trim();
+    const voice = job.voice?.trim();
+    if (voice) body.voice = voice;
+  } else {
+    body.prompt = job.prompt.trim();
+    if (job.durationSecs != null && Number.isFinite(job.durationSecs) && job.durationSecs > 0) {
+      body.duration = job.durationSecs;
+    }
+  }
+  body.provider = providerRouting(settings);
+  return body;
+}
+
+/** The request body for a model of this kind (the same body prices its quote). */
+export function routerBodyFor(
+  kind: VideoRouterKind,
+  job: ProviderJob,
+  settings: ProviderSettings,
+  opts: { forQuote?: boolean } = {},
+): Record<string, unknown> {
+  if (kind === "image") return imageRouterBody(job, settings, opts);
+  if (isAudioKind(kind)) return audioRouterBody(kind, job, settings);
+  return videoRouterBody(job, settings);
 }
 
 /** VideoRouter's `{ error: { message, type, code } }`, or the fallback. */
@@ -229,10 +392,33 @@ export function quoteNotes(check: unknown): string[] {
   return notes;
 }
 
-/** POST /pricing/estimate → a quote. `max_cost_usd` missing means the estimate is the most it costs. */
+function estimateNotes(raw: unknown): string[] {
+  const list = Array.isArray(raw) ? raw : [raw];
+  return list
+    .filter((note): note is string => typeof note === "string" && note.trim() !== "")
+    .map((note) => note.trim().replace(/\.$/, ""));
+}
+
+/**
+ * POST /pricing/estimate → a quote. `max_cost_usd` missing means the estimate is the most it costs.
+ * `estimated_cost_usd: null` (token-billed or settled at cost) is a quote with no price, and its
+ * `notes` say why; any other answer without a number is no quote at all.
+ */
 export function quoteFromEstimate(data: unknown): ProviderQuote | null {
   if (!data || typeof data !== "object") return null;
-  const record = data as { estimated_cost_usd?: unknown; max_cost_usd?: unknown; request_check?: unknown };
+  const record = data as {
+    estimated_cost_usd?: unknown;
+    max_cost_usd?: unknown;
+    request_check?: unknown;
+    notes?: unknown;
+  };
+  if ("estimated_cost_usd" in record && record.estimated_cost_usd === null) {
+    return {
+      estimateUsd: null,
+      maxUsd: null,
+      notes: [...estimateNotes(record.notes), ...quoteNotes(record.request_check)],
+    };
+  }
   const estimateUsd = finiteNumber(
     typeof record.estimated_cost_usd === "string" ? Number(record.estimated_cost_usd) : record.estimated_cost_usd,
   );
@@ -247,7 +433,7 @@ export function quoteFromEstimate(data: unknown): ProviderQuote | null {
 /** The quote for `count` separate jobs. */
 export function multiplyQuote(quote: ProviderQuote, count: number): ProviderQuote {
   const n = Math.max(1, Math.floor(count));
-  const round = (value: number) => Math.round(value * n * 10_000) / 10_000;
+  const round = (value: number | null) => (value == null ? null : Math.round(value * n * 1_000_000) / 1_000_000);
   return { estimateUsd: round(quote.estimateUsd), maxUsd: round(quote.maxUsd), notes: quote.notes };
 }
 
@@ -306,6 +492,111 @@ export function pollFromVideo(data: unknown, jobId?: string): ProviderPoll {
   };
 }
 
+/** A USD amount from a header or body field, or null. */
+function usdValue(raw: unknown): number | null {
+  const value = finiteNumber(typeof raw === "string" && raw.trim() ? Number(raw) : raw);
+  return value != null && value >= 0 ? value : null;
+}
+
+/** The real charge from `x-llmrouter-cost-usd`, fee included, or null when the header is missing. */
+export function chargedFromHeaders(headers: Headers | null | undefined): number | null {
+  return usdValue(headers?.get(VIDEOROUTER_COST_HEADER) ?? null);
+}
+
+/**
+ * A finished image body, `{ data: [{ url } | { b64_json, media_type }], usage: { cost } }`.
+ * `usage.cost` is the price before the platform fee, so `costUsd` adds the fee. The header's charge
+ * replaces it when there is one (`imageCharge`).
+ */
+export function imageOutput(data: unknown): {
+  url: string | null;
+  b64: string | null;
+  mediaType: string | null;
+  costUsd: number | null;
+} {
+  const record = (data && typeof data === "object" ? data : {}) as { data?: unknown; usage?: unknown };
+  const first = (Array.isArray(record.data) ? record.data[0] : null) as
+    | { url?: unknown; b64_json?: unknown; media_type?: unknown }
+    | null;
+  const url = typeof first?.url === "string" && first.url.trim() ? first.url.trim() : null;
+  const b64 = typeof first?.b64_json === "string" && first.b64_json.trim() ? first.b64_json.trim() : null;
+  const mediaType =
+    typeof first?.media_type === "string" && first.media_type.startsWith("image/") ? first.media_type : null;
+  const usage = (record.usage && typeof record.usage === "object" ? record.usage : {}) as { cost?: unknown };
+  const cost = usdValue(usage.cost);
+  const costUsd = cost == null ? null : Math.round(cost * (1 + VIDEOROUTER_FEE_RATE) * 1_000_000) / 1_000_000;
+  return { url, b64, mediaType, costUsd };
+}
+
+/** An image's real charge: the header when present, else `usage.cost` plus the fee. */
+export function imageCharge(headers: Headers | null | undefined, data: unknown): number | null {
+  return chargedFromHeaders(headers) ?? imageOutput(data).costUsd;
+}
+
+function sniffImageType(bytes: Uint8Array): string {
+  if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return "image/png";
+  if (bytes[0] === 0xff && bytes[1] === 0xd8) return "image/jpeg";
+  if (bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46) return "image/webp";
+  return "image/png";
+}
+
+/** An image sent back as base64 (`b64_json`), as a file. A `data:` prefix is allowed. */
+export function decodeImageBase64(b64: string, mediaType?: string | null): DownloadedResult {
+  const comma = b64.startsWith("data:") ? b64.indexOf(",") : -1;
+  const binary = atob(comma >= 0 ? b64.slice(comma + 1) : b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return { bytes: bytes.buffer, contentType: mediaType || sniffImageType(bytes) };
+}
+
+/**
+ * GET /images/{job} → a poll: 200 finished (the same body as the POST), 202 still working, 502
+ * failed and not charged. A finished image given as base64 comes back as the file itself.
+ */
+export function pollFromImage(
+  httpStatus: number,
+  data: unknown,
+  jobId: string,
+  headers?: Headers | null,
+): ProviderPoll {
+  const record = (data && typeof data === "object" ? data : {}) as Record<string, unknown>;
+  const host = videoRouterHost(typeof record.id === "string" && record.id ? record.id : jobId);
+  if (httpStatus === 502) {
+    return {
+      status: "failed",
+      resultUrl: null,
+      costUsd: 0,
+      error: videoRouterErrorText(record, "VideoRouter image generation failed"),
+      host,
+      raw: record,
+    };
+  }
+  if (httpStatus === 202) {
+    return { status: "running", resultUrl: null, costUsd: null, error: null, host, raw: record };
+  }
+  const out = imageOutput(record);
+  const costUsd = imageCharge(headers, record);
+  if (!out.url && !out.b64) {
+    return {
+      status: "failed",
+      resultUrl: null,
+      costUsd,
+      error: "VideoRouter finished the image but sent no file",
+      host,
+      raw: record,
+    };
+  }
+  return {
+    status: "succeeded",
+    resultUrl: out.url,
+    costUsd,
+    error: null,
+    host,
+    raw: record,
+    ...(out.url ? {} : { file: decodeImageBase64(out.b64!, out.mediaType) }),
+  };
+}
+
 /** GET /balance → spendable USD (available, else the balance). */
 export function balanceFromResponse(data: unknown): number | null {
   if (!data || typeof data !== "object") return null;
@@ -326,16 +617,25 @@ async function readJson(res: Response): Promise<unknown> {
   }
 }
 
+async function videoRouterSend(
+  key: string,
+  path: string,
+  init: RequestInit & { idempotencyKey?: string } = {},
+): Promise<Response> {
+  const { idempotencyKey, ...rest } = init;
+  const headers = new Headers(rest.headers);
+  headers.set("Authorization", `Bearer ${key}`);
+  if (rest.body) headers.set("Content-Type", "application/json");
+  if (idempotencyKey) headers.set("Idempotency-Key", idempotencyKey);
+  return fetch(`${VIDEOROUTER_BASE}${path}`, { ...rest, headers });
+}
+
 async function videoRouterFetch(
   key: string,
   path: string,
   init: RequestInit & { idempotencyKey?: string } = {},
 ): Promise<unknown> {
-  const headers = new Headers(init.headers);
-  headers.set("Authorization", `Bearer ${key}`);
-  if (init.body) headers.set("Content-Type", "application/json");
-  if (init.idempotencyKey) headers.set("Idempotency-Key", init.idempotencyKey);
-  const res = await fetch(`${VIDEOROUTER_BASE}${path}`, { ...init, headers });
+  const res = await videoRouterSend(key, path, init);
   const data = await readJson(res);
   if (!res.ok) {
     throw new VideoRouterError(videoRouterErrorText(data, `VideoRouter request failed (${res.status})`), res.status);
@@ -359,9 +659,137 @@ export async function listVideoRouterModels(key: string): Promise<VideoRouterMod
   const cacheKey = await cacheKeyFor(key);
   const cached = modelCache.get(cacheKey);
   if (cached && Date.now() - cached.at < MODEL_CACHE_MS) return cached.models;
-  const models = videoModelsFromList(await videoRouterFetch(key, "/models"));
+  const models = studioModelsFromList(await videoRouterFetch(key, "/models"));
   modelCache.set(cacheKey, { at: Date.now(), models });
   return models;
+}
+
+/**
+ * Which endpoint a job goes to. Video and image follow the mode; an audio model's list entry says
+ * whether it is speech, music, or a sound effect.
+ */
+export async function routerKindForJob(key: string, job: ProviderJob): Promise<VideoRouterKind> {
+  if (job.kind === "video") return "video";
+  if (job.kind === "image") return "image";
+  const listed = (await listVideoRouterModels(key)).find((model) => model.id === job.model.trim());
+  const kind = listed ? modelKind(listed) : null;
+  if (!isAudioKind(kind)) throw new VideoRouterError("This model is not one of VideoRouter's audio models", 400);
+  return kind;
+}
+
+function endpointPath(kind: VideoRouterKind): string {
+  return VIDEOROUTER_ENDPOINTS[kind].replace(/^\/v1/, "");
+}
+
+/** The job id in a 202 handoff. */
+function handoffJobId(data: unknown): string {
+  const record = (data && typeof data === "object" ? data : {}) as Record<string, unknown>;
+  for (const field of ["id", "job_ref", "job_id"]) {
+    const value = record[field];
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return "";
+}
+
+/**
+ * One image output. A 200 is the finished image (downloaded here when it is a link); a 202 hands
+ * off to a job id the poll path follows.
+ */
+export async function runVideoRouterImage(
+  key: string,
+  job: ProviderJob,
+  settings: ProviderSettings,
+  idempotencyKey: string,
+): Promise<ProviderRun> {
+  const res = await videoRouterSend(key, endpointPath("image"), {
+    method: "POST",
+    body: JSON.stringify(imageRouterBody(job, settings)),
+    idempotencyKey,
+  });
+  const data = await readJson(res);
+  if (!res.ok) {
+    throw new VideoRouterError(videoRouterErrorText(data, `VideoRouter request failed (${res.status})`), res.status);
+  }
+  const record = data as Record<string, unknown>;
+  if (res.status === 202) {
+    const jobId = handoffJobId(record);
+    if (!jobId) throw new VideoRouterError("VideoRouter returned no job id", 502, { mayHaveCharged: true });
+    return { status: "running", jobId, host: videoRouterHost(jobId) };
+  }
+  const out = imageOutput(record);
+  const jobId = typeof record.id === "string" && record.id ? record.id : null;
+  if (!out.url && !out.b64) {
+    throw new VideoRouterError("VideoRouter finished the image but sent no file", 502, { mayHaveCharged: true });
+  }
+  let file: DownloadedResult | null = null;
+  if (out.url) {
+    // The image is paid for: a failed download keeps the link, and Studio archives it later.
+    try {
+      file = await downloadVideoRouterResult(out.url, "image/png");
+    } catch (err) {
+      console.error("videorouter image download", err instanceof Error ? err.name : "unknown");
+    }
+  } else {
+    file = decodeImageBase64(out.b64!, out.mediaType);
+  }
+  return {
+    status: "succeeded",
+    jobId,
+    file,
+    resultUrl: out.url,
+    costUsd: imageCharge(res.headers, record),
+    host: videoRouterHost(jobId),
+  };
+}
+
+/**
+ * One audio output: the response body is the file, and there is no job to poll. The charge is the
+ * `x-llmrouter-cost-usd` header when VideoRouter sends one; without it Studio keeps the quote. A
+ * missing voice is not checked here: VideoRouter's own refusal says what the model needs.
+ */
+export async function runVideoRouterAudio(
+  key: string,
+  kind: "speech" | "music" | "sfx",
+  job: ProviderJob,
+  settings: ProviderSettings,
+  idempotencyKey: string,
+): Promise<ProviderRun> {
+  const res = await videoRouterSend(key, endpointPath(kind), {
+    method: "POST",
+    body: JSON.stringify(audioRouterBody(kind, job, settings)),
+    idempotencyKey,
+  });
+  const contentType = res.headers.get("content-type") ?? "";
+  if (!res.ok || contentType.includes("json")) {
+    const data = await readJson(res);
+    const status = res.ok ? 502 : res.status;
+    // A 2xx with JSON instead of audio was accepted, so it may be billed.
+    throw new VideoRouterError(videoRouterErrorText(data, `VideoRouter returned no audio (${res.status})`), status, {
+      mayHaveCharged: res.ok,
+    });
+  }
+  const bytes = await res.arrayBuffer();
+  if (bytes.byteLength === 0) {
+    throw new VideoRouterError("VideoRouter returned an empty audio file", 502, { mayHaveCharged: true });
+  }
+  return {
+    status: "succeeded",
+    jobId: null,
+    file: { bytes, contentType: contentType || "audio/mpeg" },
+    resultUrl: null,
+    costUsd: chargedFromHeaders(res.headers),
+    host: null,
+  };
+}
+
+/** Polls an image handed off after the wait. */
+async function pollVideoRouterImage(key: string, jobId: string): Promise<ProviderPoll> {
+  const res = await videoRouterSend(key, `${endpointPath("image")}/${encodeURIComponent(jobId)}`);
+  const data = await readJson(res);
+  if (!res.ok && res.status !== 502) {
+    throw new VideoRouterError(videoRouterErrorText(data, `VideoRouter request failed (${res.status})`), res.status);
+  }
+  return pollFromImage(res.status, data, jobId, res.headers);
 }
 
 /**
@@ -400,8 +828,11 @@ export async function enqueueVideoRouterJobs(
   return created;
 }
 
-/** Downloads a finished video. The key is never sent: output URLs are public CDN links. */
-export async function downloadVideoRouterResult(url: string): Promise<DownloadedResult> {
+/** Downloads a finished file. The key is never sent: output URLs are public CDN links. */
+export async function downloadVideoRouterResult(
+  url: string,
+  fallbackType = "video/mp4",
+): Promise<DownloadedResult> {
   const signal = AbortSignal.timeout(DOWNLOAD_MS);
   let target = new URL(url);
   for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
@@ -415,33 +846,54 @@ export async function downloadVideoRouterResult(url: string): Promise<Downloaded
     if (!res.ok) throw new VideoRouterError(`VideoRouter result download failed (${res.status})`, res.status);
     return {
       bytes: await res.arrayBuffer(),
-      contentType: res.headers.get("content-type") || "video/mp4",
+      contentType: res.headers.get("content-type") || fallbackType,
     };
   }
   throw new VideoRouterError("VideoRouter result redirected too many times", 502);
 }
 
+/**
+ * VideoRouter's model list does not say which image models read reference images, and its price
+ * check does not either, so Image → Image says so plainly before anything is sent.
+ */
+export const IMAGE_REFERENCE_NOTE =
+  "VideoRouter does not list which image models use reference images; this one may ignore them";
+
 export const videoRouterProvider: Provider = {
   id: "videorouter",
   label: PROVIDER_LABELS.videorouter,
-  kinds: ["video"],
+  kinds: ["image", "video", "audio"],
   canCancel: false,
   quotes: true,
   maxCount: VIDEOROUTER_MAX_COUNT,
   billingUrl: VIDEOROUTER_BILLING_URL,
   listModels: async (key) => (await listVideoRouterModels(key)).map(controlsFromVideoRouterModel),
-  quote: async (key, job, settings) =>
-    quoteFromEstimate(
+  quote: async (key, job, settings) => {
+    const kind = await routerKindForJob(key, job);
+    const quote = quoteFromEstimate(
       await videoRouterFetch(key, "/pricing/estimate", {
         method: "POST",
-        body: JSON.stringify(videoRouterBody(job, settings)),
+        body: JSON.stringify(routerBodyFor(kind, job, settings, { forQuote: true })),
       }),
-    ),
+    );
+    if (!quote || kind !== "image" || job.images.length === 0) return quote;
+    return { ...quote, notes: [...quote.notes, IMAGE_REFERENCE_NOTE] };
+  },
   enqueue: (key, job, settings) => enqueueVideoRouterJobs(key, job as ProviderJob, settings),
+  answersInline: (job) => job.kind !== "video",
+  run: async (key, job, settings, idempotencyKey) => {
+    const kind = await routerKindForJob(key, job);
+    if (kind === "image") return runVideoRouterImage(key, job, settings, idempotencyKey);
+    if (isAudioKind(kind)) return runVideoRouterAudio(key, kind, job, settings, idempotencyKey);
+    throw new VideoRouterError("Video jobs are queued, not run inline", 400);
+  },
   // A 5xx (including an unknown id, which returned 500 in testing) throws, and the poll path
   // counts it like an Oxen poll failure instead of failing the job.
-  poll: async (key, jobId) =>
-    pollFromVideo(await videoRouterFetch(key, `/videos/${encodeURIComponent(jobId)}`), jobId),
+  poll: async (key, jobId, context) => {
+    if (isInlineJobId(jobId)) return pollInline(jobId, PROVIDER_LABELS.videorouter);
+    if (context?.kind === "image") return pollVideoRouterImage(key, jobId);
+    return pollFromVideo(await videoRouterFetch(key, `/videos/${encodeURIComponent(jobId)}`), jobId);
+  },
   balance: async (key) => balanceFromResponse(await videoRouterFetch(key, "/balance")),
   download: (_key, url) => downloadVideoRouterResult(url),
 };

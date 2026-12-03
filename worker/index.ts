@@ -204,7 +204,7 @@ import {
   updateStyle,
 } from "./projects";
 import { acceptComposerDefaults, acceptComposerDraft } from "./project-draft";
-import { hostFromParams, mergeStudioHost, parseJobParams } from "./job-record";
+import { hostFromParams, mergeStudioCost, mergeStudioHost, parseJobParams } from "./job-record";
 import { acceptBasePrompt, acceptJobCost, acceptJobRefs, listProjectJobs, loadProjectSpend } from "./project-jobs";
 import { acceptAppliedLooks, acceptLookGroup, acceptLookIds, looksFromParams } from "./looks";
 import {
@@ -265,19 +265,26 @@ import {
   acceptProviderId,
   acceptProviderSettings,
   getProvider,
+  inlineJobId,
   partialEnqueueMessage,
+  PROVIDER_LABELS,
   ProviderApiError,
   ProviderPartialEnqueue,
   rowProviderId,
+  type DownloadedResult,
   type Provider,
   type ProviderEnqueued,
   type ProviderId,
+  type ProviderJob,
   type ProviderQuote,
+  type ProviderRun,
+  type ProviderSettings,
 } from "./providers";
 import {
   clearProviderKey,
   isMissingProviderSchema,
   listUserProviders,
+  getProviderKey,
   providerKeyResolver,
   readProviderKey,
   readProviderSettings,
@@ -1040,7 +1047,17 @@ async function persistProviderResult(
   apiKey: string,
   resultUrl: string,
 ): Promise<{ resultKey: string; thumbKey: string | null; oxenUrl: string }> {
-  const { bytes, contentType } = await provider.download(apiKey, resultUrl);
+  const stored = await archiveProviderFile(env, userId, await provider.download(apiKey, resultUrl));
+  return { ...stored, oxenUrl: resultUrl };
+}
+
+/** Archives a finished file (and a thumbnail) in the user's R2. */
+async function archiveProviderFile(
+  env: Env,
+  userId: string,
+  file: DownloadedResult,
+): Promise<{ resultKey: string; thumbKey: string | null }> {
+  const { bytes, contentType } = file;
   const { key } = await putMediaObject(env.MEDIA, bytes, contentType, `u/${userId}/results`);
   let thumbKey: string | null = null;
   const thumb = await createImageThumbnail(env.IMAGES, bytes, contentType);
@@ -1053,7 +1070,7 @@ async function persistProviderResult(
     );
     thumbKey = stored.key;
   }
-  return { resultKey: key, thumbKey, oxenUrl: resultUrl };
+  return { resultKey: key, thumbKey };
 }
 
 async function writeGenerationRow(
@@ -1146,28 +1163,33 @@ async function syncGenerationRow(
   // The key is read only when this row may call its provider (a poll, or archiving a result).
   const apiKey = needsPoll || options.persistMissing ? await keyFor(provider.id) : null;
 
+  let remoteFile: DownloadedResult | null = null;
   if (apiKey && needsPoll) {
     try {
-      const remote = await provider.poll(apiKey, row.oxen_generation_id);
-      remotePayload = remote.raw ?? null;
-      remoteHost = remote.host ?? null;
+      const remote = await provider.poll(apiKey, row.oxen_generation_id, { kind: row.media_type });
       resetPollFailures(row.id);
-      status = remote.status || status;
-      resultUrl = remote.resultUrl ?? resultUrl;
-      enqueuedAt = remote.enqueuedAt ?? null;
-      startedAt = remote.startedAt ?? null;
-      etaSeconds = remote.etaSeconds ?? null;
-      progress = remote.progress ?? null;
-      if (remote.costUsd != null && remote.costUsd !== actualCostUsd) {
-        actualCostUsd = remote.costUsd;
-        costChanged = true;
+      // An inline call still in flight owns the row; writing it here could undo its result.
+      if (!remote.unchanged) {
+        remotePayload = remote.raw ?? null;
+        remoteFile = remote.file ?? null;
+        remoteHost = remote.host ?? null;
+        status = remote.status || status;
+        resultUrl = remote.resultUrl ?? resultUrl;
+        enqueuedAt = remote.enqueuedAt ?? null;
+        startedAt = remote.startedAt ?? null;
+        etaSeconds = remote.etaSeconds ?? null;
+        progress = remote.progress ?? null;
+        if (remote.costUsd != null && remote.costUsd !== actualCostUsd) {
+          actualCostUsd = remote.costUsd;
+          costChanged = true;
+        }
+        if (status === "failed") {
+          errorMessage = remote.error ?? errorMessage ?? `${provider.label} generation failed`;
+        } else {
+          errorMessage = remote.error;
+        }
+        dirty = true;
       }
-      if (status === "failed") {
-        errorMessage = remote.error ?? errorMessage ?? `${provider.label} generation failed`;
-      } else {
-        errorMessage = remote.error;
-      }
-      dirty = true;
     } catch (err) {
       console.error("poll error", err);
       const failures = notePollFailure(row.id);
@@ -1175,6 +1197,26 @@ async function syncGenerationRow(
         errorMessage = pollErrorMessage(err);
         dirty = true;
       }
+    }
+  }
+
+  // A provider that sent the file itself (a base64 image) is archived now; there is no link to
+  // fetch it from later. If that fails, nothing from this poll is written: the row stays as it was
+  // (still running), so the next poll fetches the finished image again and retries the copy.
+  if (remoteFile && status === "succeeded" && !resultKey) {
+    try {
+      const stored = await archiveProviderFile(env, userId, remoteFile);
+      resultKey = stored.resultKey;
+      thumbKey = stored.thumbKey ?? thumbKey;
+      dirty = true;
+    } catch (err) {
+      console.error("result persist error", err);
+      status = row.status;
+      resultUrl = row.result_url;
+      errorMessage = row.error_message;
+      actualCostUsd = row.actual_cost_usd ?? null;
+      costChanged = false;
+      dirty = false;
     }
   }
 
@@ -2719,6 +2761,314 @@ app.post("/api/providers/:id/quote", async (c) => {
 });
 
 /**
+ * One inline job (#94: VideoRouter images and audio) as the runner holds it. Never the key: the
+ * runner reads the user's key from D1 itself. References are the signed Studio links the route
+ * resolved, the same ones a queued job would carry.
+ */
+export type InlineBatch = {
+  userId: string;
+  providerId: ProviderId;
+  job: ProviderJob;
+  settings: ProviderSettings;
+  /** One row per output, each holding its placeholder job id until its call answers. */
+  outputs: { id: string; placeholder: string }[];
+  /** The batch estimate, re-priced for the outputs made when some are refused. */
+  quote: ProviderQuote | null;
+  fallbackCost: number | null;
+};
+
+const ARCHIVE_TRIES = 3;
+
+/** Archives a paid file, trying again before giving up: bytes with no link cannot be fetched later. */
+async function archiveWithRetry(env: Env, userId: string, file: DownloadedResult) {
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt < ARCHIVE_TRIES; attempt += 1) {
+    try {
+      return await archiveProviderFile(env, userId, file);
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  throw lastError;
+}
+
+/**
+ * Records one finished (or handed-off) inline output on its row, archiving the file in R2. The
+ * write only lands while the row still holds its placeholder, so a row removed meanwhile stays gone.
+ */
+async function recordInlineRun(
+  env: Env,
+  userId: string,
+  label: string,
+  output: InlineBatch["outputs"][number],
+  out: ProviderRun,
+): Promise<void> {
+  const { id, placeholder } = output;
+  const row = await env.DB.prepare(`SELECT params_json FROM generations WHERE id = ? AND user_id = ?`)
+    .bind(id, userId)
+    .first<{ params_json: string | null }>();
+  if (!row) return;
+  const params = (out.host ? mergeStudioHost(row.params_json, out.host) : null) ?? row.params_json ?? null;
+  const now = Math.floor(Date.now() / 1000);
+  if (out.status !== "succeeded") {
+    // Handed off: the poll path follows the job id from here.
+    await env.DB.prepare(
+      `UPDATE generations SET oxen_generation_id = ?, status = ?, params_json = ?, updated_at = ? WHERE id = ? AND user_id = ? AND oxen_generation_id = ?`,
+    )
+      .bind(out.jobId, out.status, params, now, id, userId, placeholder)
+      .run();
+    return;
+  }
+  let resultKey: string | null = null;
+  let thumbKey: string | null = null;
+  let error: string | null = null;
+  let status = "succeeded";
+  if (out.file) {
+    try {
+      ({ resultKey, thumbKey } = await archiveWithRetry(env, userId, out.file));
+    } catch (err) {
+      console.error("result persist error", err instanceof Error ? err.name : "unknown");
+      // A link can still be archived later by the poll path; bytes with no link cannot.
+      if (!out.resultUrl) {
+        status = "failed";
+        error = `${label} made this file and charged for it, but Studio could not save it.`;
+      }
+    }
+  }
+  await env.DB.prepare(
+    `UPDATE generations SET oxen_generation_id = ?, status = ?, result_url = ?, result_key = ?, thumb_key = ?, error_message = ?, actual_cost_usd = ?, params_json = ?, updated_at = ? WHERE id = ? AND user_id = ? AND oxen_generation_id = ?`,
+  )
+    .bind(out.jobId ?? placeholder, status, out.resultUrl, resultKey, thumbKey, error, out.costUsd, params, now, id, userId, placeholder)
+    .run();
+}
+
+/** Marks an output failed while it still holds its placeholder. `costUsd` 0 means nothing was charged. */
+async function failInlineOutput(
+  env: Env,
+  userId: string,
+  output: InlineBatch["outputs"][number],
+  message: string,
+  costUsd: number | null,
+): Promise<void> {
+  await env.DB.prepare(
+    `UPDATE generations SET status = 'failed', error_message = ?, actual_cost_usd = ?, updated_at = ? WHERE id = ? AND user_id = ? AND oxen_generation_id = ?`,
+  )
+    .bind(message, costUsd, Math.floor(Date.now() / 1000), output.id, userId, output.placeholder)
+    .run();
+}
+
+/**
+ * Runs every output of an inline job side by side and records each on its row. A call the provider
+ * refused made nothing and charged nothing: its row fails with the provider's own words and a $0
+ * charge. A call with no answer at all (network, a timeout), or one that answered without a file,
+ * may have run, so its row fails and says to check the balance.
+ */
+export async function runInlineBatch(env: Env, batch: InlineBatch, apiKey: string): Promise<void> {
+  const provider = getProvider(batch.providerId);
+  const label = provider.label;
+  const run = provider.run?.bind(provider);
+  let refused = 0;
+  await Promise.all(
+    batch.outputs.map(async (output) => {
+      let out: ProviderRun;
+      try {
+        if (!run) throw new ProviderApiError(`${label} cannot run this job`);
+        // The row id is the output's Idempotency-Key: one key per output, never shared.
+        out = await run(apiKey, { ...batch.job, count: 1 }, batch.settings, output.id);
+      } catch (err) {
+        if (err instanceof ProviderApiError && !err.mayHaveCharged) {
+          refused += 1;
+          await failInlineOutput(env, batch.userId, output, err.message, 0);
+        } else {
+          console.error("inline run error", err instanceof Error ? err.name : "unknown");
+          const said = err instanceof ProviderApiError ? `${err.message.replace(/\.$/, "")}. ` : "";
+          await failInlineOutput(
+            env,
+            batch.userId,
+            output,
+            `${said}${label} did not send a file, so Studio cannot tell whether this job was charged. Check your ${label} balance before trying again.`,
+            null,
+          );
+        }
+        return;
+      }
+      try {
+        await recordInlineRun(env, batch.userId, label, output, out);
+      } catch (err) {
+        console.error("inline record error", err instanceof Error ? err.name : "unknown");
+        await failInlineOutput(env, batch.userId, output, `${label} made this file, but Studio could not save it.`, out.status === "succeeded" ? out.costUsd : null);
+      }
+    }),
+  );
+  const made = batch.outputs.length - refused;
+  if (refused === 0 || made === 0) return;
+  // The batch estimate covers only the outputs that were made; every row carries it.
+  const total = batch.quote ? multiplyQuote(batch.quote, made) : null;
+  const cost = total?.estimateUsd ?? batch.fallbackCost;
+  for (const { id } of batch.outputs) {
+    const row = await env.DB.prepare(`SELECT params_json FROM generations WHERE id = ? AND user_id = ?`)
+      .bind(id, batch.userId)
+      .first<{ params_json: string | null }>();
+    const merged = mergeStudioCost(row?.params_json, cost, total?.maxUsd ?? null);
+    if (merged) {
+      await env.DB.prepare(`UPDATE generations SET params_json = ? WHERE id = ? AND user_id = ?`)
+        .bind(merged, id, batch.userId)
+        .run();
+    }
+  }
+}
+
+/** Fails every output still holding its placeholder: its call started and never reported back. */
+async function abandonInlineBatch(env: Env, batch: InlineBatch): Promise<void> {
+  const label = PROVIDER_LABELS[batch.providerId] ?? batch.providerId;
+  for (const output of batch.outputs) {
+    await failInlineOutput(
+      env,
+      batch.userId,
+      output,
+      `Studio lost this job before ${label} answered, so no file was saved. ${label} may still have charged for it; check your balance there.`,
+      null,
+    );
+  }
+}
+
+/**
+ * Runs inline jobs away from the browser's request (#94). A Worker keeps going only about 30
+ * seconds after the page goes away, and music can take longer, so the route stores the job here
+ * and sets an alarm; the alarm handler may run for 15 minutes whether or not anyone is waiting.
+ * The batch is marked started before any paid call. If the alarm is retried after that (the object
+ * was restarted mid-call), the calls are never sent again: their rows fail and say they may have
+ * been charged. Nothing here throws, so the platform never retries a paid call.
+ */
+class InlineRunner {
+  private readonly state: DurableObjectState;
+  private readonly env: Env;
+
+  constructor(state: DurableObjectState, env: Env) {
+    this.state = state;
+    this.env = env;
+  }
+
+  async fetch(request: Request): Promise<Response> {
+    const batch = (await request.json()) as InlineBatch;
+    await this.state.storage.put("batch", batch);
+    await this.state.storage.setAlarm(Date.now());
+    return new Response(null, { status: 202 });
+  }
+
+  async alarm(): Promise<void> {
+    const batch = await this.state.storage.get<InlineBatch>("batch");
+    if (!batch) return;
+    try {
+      if (await this.state.storage.get<boolean>("started")) {
+        await abandonInlineBatch(this.env, batch);
+      } else {
+        await this.state.storage.put("started", true);
+        const user = await this.env.DB.prepare(`SELECT * FROM users WHERE id = ?`).bind(batch.userId).first<UserRow>();
+        const apiKey = user
+          ? await getProviderKey(this.env.DB, user, batch.providerId, this.env.ENCRYPTION_KEY)
+          : null;
+        if (!apiKey) {
+          const label = PROVIDER_LABELS[batch.providerId] ?? batch.providerId;
+          for (const output of batch.outputs) {
+            await failInlineOutput(this.env, batch.userId, output, `The ${label} key was removed before this job was sent. Nothing was charged.`, 0);
+          }
+        } else {
+          await runInlineBatch(this.env, batch, apiKey);
+        }
+      }
+    } catch (err) {
+      console.error("inline runner error", err instanceof Error ? err.name : "unknown");
+      await abandonInlineBatch(this.env, batch).catch(() => undefined);
+    }
+    await this.state.storage.deleteAll();
+  }
+}
+
+/**
+ * Hands an inline job to its runner. Without the INLINE_RUNNER binding (unit tests call the app
+ * directly; wrangler.jsonc always binds it) the batch runs here, before the response.
+ */
+async function startInlineBatch(env: Env, batch: InlineBatch, apiKey: string): Promise<void> {
+  const runner = env.INLINE_RUNNER;
+  if (!runner) {
+    await runInlineBatch(env, batch, apiKey);
+    return;
+  }
+  const stub = runner.get(runner.newUniqueId());
+  const res = await stub.fetch("https://inline-runner/start", { method: "POST", body: JSON.stringify(batch) });
+  if (!res.ok) throw new Error(`inline runner start failed (${res.status})`);
+}
+
+/**
+ * A job whose calls answer in the same request (VideoRouter images and audio; Oxen stays on its
+ * queue). One row per output is recorded first, holding a placeholder job id, so the job is on
+ * record before anything is paid. The calls then run in the InlineRunner Durable Object, not in this
+ * request, and the rows come back as running: the composer follows them on the poll path like any
+ * queued job, and a closed page cannot lose a paid file. A refused output fails with the
+ * provider's words; a row whose call never reported back is marked lost (INLINE_LOST_MS).
+ */
+async function generateInline(
+  c: StudioContext,
+  userId: string,
+  provider: Provider,
+  apiKey: string,
+  settings: ProviderSettings,
+  job: ProviderJob,
+  plan: {
+    wanted: number;
+    insertRow: (id: string, jobId: string, status: string, host: string | null, paramsJson: string) => Promise<string>;
+    paramsFor: (made: number) => string;
+    costFor: (made: number) => { total: ProviderQuote | null; cost: number | null; max: number | null };
+    quote: ProviderQuote | null;
+    fallbackCost: number | null;
+  },
+) {
+  const paramsJson = plan.paramsFor(plan.wanted);
+  const outputs: InlineBatch["outputs"] = [];
+  for (let index = 0; index < plan.wanted; index += 1) {
+    const id = crypto.randomUUID();
+    const placeholder = inlineJobId();
+    await plan.insertRow(id, placeholder, "running", null, paramsJson);
+    outputs.push({ id, placeholder });
+  }
+  const ids = outputs.map((output) => output.id);
+  const batch: InlineBatch = {
+    userId,
+    providerId: provider.id,
+    job,
+    settings,
+    outputs,
+    quote: plan.quote,
+    fallbackCost: plan.fallbackCost,
+  };
+  try {
+    await startInlineBatch(c.env, batch, apiKey);
+  } catch (err) {
+    // Nothing was sent: the rows go, and the person can try again.
+    console.error("inline start error", err instanceof Error ? err.name : "unknown");
+    const placeholders = ids.map(() => "?").join(", ");
+    await c.env.DB.prepare(`DELETE FROM generations WHERE user_id = ? AND id IN (${placeholders})`)
+      .bind(userId, ...ids)
+      .run();
+    throw new HTTPException(502, { message: `Studio could not start this ${provider.label} job. Nothing was sent.` });
+  }
+  const placeholders = ids.map(() => "?").join(", ");
+  const rows = await c.env.DB.prepare(`SELECT * FROM generations WHERE user_id = ? AND id IN (${placeholders})`)
+    .bind(userId, ...ids)
+    .all<GenerationRow>();
+  const byId = new Map((rows.results ?? []).map((row) => [row.id, row]));
+  const noKey: ProviderKeyFor = async () => null;
+  const generations = await Promise.all(
+    ids
+      .map((id) => byId.get(id))
+      .filter((row): row is GenerationRow => Boolean(row))
+      .map((row) => syncGenerationRow(c.env, userId, noKey, row, { persistMissing: false, pollActive: false })),
+  );
+  return c.json({ generations, quote: plan.costFor(plan.wanted).total });
+}
+
+/**
  * /api/generate for every provider but Oxen. References go out as signed Studio https links, the
  * free quote is recorded with the rows, and a count above 1 is that many separate jobs in one batch.
  */
@@ -2804,19 +3154,6 @@ async function generateWithProvider(
     });
   }
 
-  let enqueued: ProviderEnqueued[];
-  let warning: string | null = null;
-  try {
-    enqueued = await provider.enqueue(apiKey, job, settings);
-  } catch (err) {
-    if (!(err instanceof ProviderPartialEnqueue)) throw err;
-    // Some jobs exist (and may be charged); record them, and say the rest were not sent.
-    enqueued = err.created;
-    warning = partialEnqueueMessage(provider.label, err.created.length, err.wanted, err.reason);
-  }
-  const now = Math.floor(Date.now() / 1000);
-  const batchId = crypto.randomUUID();
-  const profileId = await requestProfile(c, user);
   const studioRecord: Record<string, unknown> = {};
   const appliedLooks = acceptAppliedLooks(body.looks);
   if (appliedLooks.length > 0) studioRecord.studio_looks = appliedLooks;
@@ -2828,28 +3165,67 @@ async function generateWithProvider(
     const refs = acceptJobRefs(user.id, body.refs);
     if (refs.length > 0) studioRecord.studio_refs = refs;
   }
-  // The estimate for the jobs actually created, as the composer would have shown it.
-  const total = quote ? multiplyQuote(quote, enqueued.length) : null;
-  const cost = total?.estimateUsd ?? acceptJobCost(body.estimated_cost);
-  if (cost != null) studioRecord.studio_cost = cost;
-  if (total) studioRecord.studio_cost_max = total.maxUsd;
-  const paramsJson = generationParamsForStorage({ ...providerJobRecord(job), ...studioRecord }, false);
+  // The estimate for the jobs actually made, as the composer would have shown it. A quote with no
+  // price (settled after the job) records none; the real charge is recorded when it is known.
+  const costFor = (made: number) => {
+    const total = quote ? multiplyQuote(quote, made) : null;
+    const cost = total?.estimateUsd ?? acceptJobCost(body.estimated_cost);
+    return { total, cost, max: total?.maxUsd ?? null };
+  };
+  const paramsFor = (made: number) => {
+    const { cost, max } = costFor(made);
+    const record: Record<string, unknown> = { ...studioRecord };
+    if (cost != null) record.studio_cost = cost;
+    if (max != null) record.studio_cost_max = max;
+    return generationParamsForStorage({ ...providerJobRecord(job), ...record }, false);
+  };
   const media = MODE_META[mode as Exclude<GenerationMode, "chat">].mediaType;
+  const now = Math.floor(Date.now() / 1000);
+  const batchId = crypto.randomUUID();
+  const profileId = await requestProfile(c, user);
 
-  const saved = [];
-  for (const gen of enqueued) {
-    const id = crypto.randomUUID();
+  const insertRow = async (id: string, jobId: string, status: string, host: string | null, paramsJson: string) => {
     // `oxen_generation_id` is the remote job id for every provider (migrations/0035_providers.sql).
-    const host = gen.host?.trim() || null;
     const rowParams = (host ? mergeStudioHost(paramsJson, host) : null) ?? paramsJson;
     await c.env.DB.prepare(
       `INSERT INTO generations
         (id, user_id, oxen_generation_id, provider, mode, model, prompt, status, media_type, params_json, batch_id, project_id, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
-      .bind(id, user.id, gen.jobId, provider.id, mode, job.model, job.prompt, gen.status, media, rowParams, batchId, projectId, now, now)
+      .bind(id, user.id, jobId, provider.id, mode, job.model, job.prompt, status, media, rowParams, batchId, projectId, now, now)
       .run();
     await stampGenerationProfile(c.env.DB, user.id, id, profileId);
+    return rowParams;
+  };
+
+  if (provider.answersInline?.(job) && provider.run) {
+    return generateInline(c, user.id, provider, apiKey, settings, job, {
+      wanted: job.count,
+      insertRow,
+      paramsFor,
+      costFor,
+      quote,
+      fallbackCost: acceptJobCost(body.estimated_cost),
+    });
+  }
+
+  let enqueued: ProviderEnqueued[];
+  let warning: string | null = null;
+  try {
+    enqueued = await provider.enqueue(apiKey, job, settings);
+  } catch (err) {
+    if (!(err instanceof ProviderPartialEnqueue)) throw err;
+    // Some jobs exist (and may be charged); record them, and say the rest were not sent.
+    enqueued = err.created;
+    warning = partialEnqueueMessage(provider.label, err.created.length, err.wanted, err.reason);
+  }
+  const { total } = costFor(enqueued.length);
+  const paramsJson = paramsFor(enqueued.length);
+
+  const saved = [];
+  for (const gen of enqueued) {
+    const id = crypto.randomUUID();
+    const rowParams = await insertRow(id, gen.jobId, gen.status, gen.host?.trim() || null, paramsJson);
     saved.push({
       id,
       oxenGenerationId: gen.jobId,
@@ -3899,6 +4275,7 @@ export async function pollActiveGenerations(env: Env): Promise<{ polled: number 
 }
 
 export { app };
+export { InlineRunner };
 
 export default {
   fetch(request: Request, env: Env, ctx: ExecutionContext) {

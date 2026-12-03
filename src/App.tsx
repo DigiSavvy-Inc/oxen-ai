@@ -166,6 +166,10 @@ import {
   providerDisplayLabel,
   providerModelControls,
   providerModelEntries,
+  providerTakesLength,
+  providerTakesVoice,
+  audioLengthToSend,
+  providerVoiceBlock,
   providerModelPrice,
   providerModelPriceLabel,
   showProviderNames,
@@ -332,7 +336,7 @@ export default function App() {
   const [model, setModel] = useState("");
   const [modelQuery, setModelQuery] = useState("");
   const [controls, setControls] = useState<ModelControls | null>(null);
-  /** Providers and whether each has a key (#92). Oxen is the default; others run video only. */
+  /** Providers and whether each has a key (#92). Oxen is the default and the only one for chat. */
   const [providers, setProviders] = useState<ProviderSummary[]>([]);
   const [chosenProvider, setChosenProvider] = useState<ProviderId>("oxen");
   const [providerModels, setProviderModels] = useState<VideoRouterControls[]>([]);
@@ -346,6 +350,10 @@ export default function App() {
   const [aspectRatio, setAspectRatio] = useState("1:1");
   const [duration, setDuration] = useState("5");
   const [seed, setSeed] = useState("");
+  /** A VideoRouter speech model's voice id (#94). Sent only to speech models; empty uses the model's default. */
+  const [voice, setVoice] = useState("");
+  /** Seconds of music or sound effect (#94). Empty sends none, so the model's default applies. */
+  const [audioLength, setAudioLength] = useState("");
   const [numGenerations, setNumGenerations] = useState(1);
   const [generateAudio, setGenerateAudio] = useState(false);
   const [draft, setDraft] = useState(false);
@@ -753,8 +761,15 @@ export default function App() {
     }
   }, [user?.oxenKeyUnreadable, user?.hasOxenKey]);
 
-  /** The provider this press would use: the chosen one while it applies (video mode, key saved), else Oxen. */
+  /** The provider this press would use: the chosen one while it applies (mode it runs, key saved), else Oxen. */
   const activeProvider = effectiveProvider(chosenProvider, providers, mode);
+  /** The selected model's entry in a provider's own list; null on Oxen. */
+  const providerModel =
+    activeProvider === "oxen" ? null : (providerModels.find((item) => item.modelId === model) ?? null);
+  const needsVoice = providerTakesVoice(providerModel);
+  const takesLength = providerTakesLength(providerModel);
+  // Image slots depend on the mode (Image → Image needs one), so the controls follow it.
+  const providerControlsMode = activeProvider === "oxen" ? null : mode;
   // On a provider with a rate card, the model menu shows each model's price for the duration,
   // resolution, and count set now, cheapest first.
   const modelPrices = useMemo(() => {
@@ -1326,7 +1341,7 @@ export default function App() {
     }
     let cancelled = false;
     const loadControls: Promise<{ controls: ModelControls }> = providerModel
-      ? Promise.resolve({ controls: providerModelControls(providerModel) })
+      ? Promise.resolve({ controls: providerModelControls(providerModel, providerControlsMode) })
       : api.modelDetail(model);
     void loadControls
       .then((data) => {
@@ -1430,7 +1445,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [model, user?.hasOxenKey, activeProvider, providerModels]);
+  }, [model, user?.hasOxenKey, activeProvider, providerModels, providerControlsMode]);
 
   useEffect(() => {
     const durationControl = controls?.duration;
@@ -1874,10 +1889,15 @@ export default function App() {
     const body: Record<string, unknown> = {
       mode,
       model,
-      // Price is per second of video, not per word, so typing does not ask again.
-      prompt: "Price check",
+      // Price is per second, image, or song, not per word, so typing does not ask again. Speech
+      // is billed by the character, so its quote reads the prompt itself (and the voice).
+      prompt: needsVoice ? prompt.trim() || "Price check" : "Price check",
       num_generations: numGenerations,
     };
+    if (needsVoice && voice.trim()) body.voice = voice.trim();
+    // Music and sound effects are priced by length, so the quote carries the one the job will.
+    const lengthSent = takesLength ? audioLengthToSend(audioLength) : undefined;
+    if (lengthSent != null) body.duration = lengthSent;
     if (modeIsVideo(mode)) {
       const sent = durationToSend(duration, controls.duration ?? null);
       if (sent != null && sent !== "") body.duration = sent;
@@ -1904,6 +1924,11 @@ export default function App() {
     resolution,
     aspectRatio,
     generateAudio,
+    needsVoice,
+    voice,
+    takesLength,
+    audioLength,
+    prompt,
   ]);
 
   useEffect(() => {
@@ -2159,8 +2184,11 @@ export default function App() {
           return count === 0 && slotRequired(controls, item.kind, mode);
         }) ?? null)
       : null;
+  const voiceBlock = mode === "text-to-audio" ? providerVoiceBlock(providerModel, voice) : null;
   const generateBlock = unattachedMention
     ? `The prompt mentions ${unattachedMention}, which isn’t attached. Attach it in the references or take it out of the prompt.`
+    : voiceBlock
+      ? voiceBlock
     : heldRequired
       ? `This model needs ${heldRequired.kind === "audio" ? "an audio file" : heldRequired.kind === "image" ? "an image" : "a video"}, and the one attached isn’t mentioned in the prompt, so it won’t be sent. Mention it with @ or remove it.`
     : composerReady && quoteRequired && mode !== "chat" && providerQuoteError
@@ -4227,6 +4255,11 @@ export default function App() {
         if (modelHasFaceSlot("video")) payload.video_roles = videoRoles;
       }
       if (audios.length) payload.audios = audios;
+      if (needsVoice && voice.trim()) payload.voice = voice.trim();
+      if (takesLength) {
+        const seconds = audioLengthToSend(audioLength);
+        if (seconds != null) payload.duration = seconds;
+      }
       const projectRun = activeProject && !shareName ? activeProject : null;
       if (projectRun) {
         payload.project_id = projectRun.id;
@@ -4240,7 +4273,7 @@ export default function App() {
           quality,
         });
         if (activeProvider !== "oxen") {
-          if (providerQuote) payload.estimated_cost = providerQuote.estimateUsd;
+          if (providerQuote?.estimateUsd != null) payload.estimated_cost = providerQuote.estimateUsd;
         } else if (estimated.amount != null) payload.estimated_cost = estimated.amount;
       }
       if (prompt.trim() && prompt.trim() !== delivery.prompt.trim()) {
@@ -4849,6 +4882,10 @@ export default function App() {
             })}
             seed={seed}
             onSeedChange={setSeed}
+            voice={needsVoice ? voice : null}
+            onVoiceChange={setVoice}
+            audioLength={takesLength ? audioLength : null}
+            onAudioLengthChange={setAudioLength}
             numGenerations={numGenerations}
             onNumGenerationsChange={setNumGenerations}
             generateAudio={generateAudio}

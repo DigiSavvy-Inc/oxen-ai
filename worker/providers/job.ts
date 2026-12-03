@@ -7,8 +7,11 @@ import type { Provider, ProviderJob, ProviderKind } from "./types";
  */
 
 const VIDEO_MODES = new Set(["text-to-video", "reference-to-video", "video-to-video"]);
+const IMAGE_MODES = new Set(["text-to-image", "image-to-image"]);
+const VOICE_MAX = 200;
 const PROMPT_MAX = 20_000;
-const REFS_MAX = 16;
+/** Most reference files one provider job carries. Studio's own cap, not a model's limit. */
+export const PROVIDER_REFS_MAX = 16;
 
 export type ProviderRequestBody = {
   mode?: unknown;
@@ -24,6 +27,8 @@ export type ProviderRequestBody = {
   videos?: unknown;
   audios?: unknown;
   num_generations?: unknown;
+  /** A speech model's voice id. */
+  voice?: unknown;
 };
 
 export type ParsedProviderJob =
@@ -40,11 +45,13 @@ function links(raw: unknown): string[] {
     .filter((value): value is string => typeof value === "string")
     .map((value) => value.trim())
     .filter(Boolean)
-    .slice(0, REFS_MAX);
+    .slice(0, PROVIDER_REFS_MAX);
 }
 
 function modeKind(mode: string): ProviderKind | null {
   if (VIDEO_MODES.has(mode)) return "video";
+  if (IMAGE_MODES.has(mode)) return "image";
+  if (mode === "text-to-audio") return "audio";
   return null;
 }
 
@@ -62,7 +69,8 @@ export function providerJobFromBody(
   const mode = text(body.mode);
   const kind = modeKind(mode);
   if (!kind || kind === "chat" || !provider.kinds.includes(kind)) {
-    return { ok: false, message: `${provider.label} runs video modes only` };
+    const kinds = provider.kinds.filter((entry) => entry !== "chat");
+    return { ok: false, message: `${provider.label} runs ${kinds.join(", ")} modes only` };
   }
   const model = text(body.model);
   if (!model) return { ok: false, message: "model is required" };
@@ -77,6 +85,13 @@ export function providerJobFromBody(
   if (mode === "video-to-video" && videos.length === 0) {
     return { ok: false, message: "Add a video for this mode" };
   }
+  if (mode === "image-to-image" && images.length === 0) {
+    return { ok: false, message: "Add an image for this mode" };
+  }
+  // Only video takes frames, video, and audio files; image takes images; audio is text only.
+  const videoOn = kind === "video";
+  const imagesOn = kind !== "audio";
+  const voice = text(body.voice).slice(0, VOICE_MAX) || undefined;
   const rawDuration = typeof body.duration === "string" ? Number(body.duration) : body.duration;
   const durationSecs =
     typeof rawDuration === "number" && Number.isFinite(rawDuration) && rawDuration > 0 ? rawDuration : undefined;
@@ -91,12 +106,13 @@ export function providerJobFromBody(
       resolution: text(body.resolution) || undefined,
       aspectRatio: text(body.aspect_ratio) || undefined,
       generateAudio: typeof body.generate_audio === "boolean" ? body.generate_audio : undefined,
-      startImageUrl,
-      endImageUrl,
-      images,
-      videos,
-      audios,
+      startImageUrl: videoOn ? startImageUrl : undefined,
+      endImageUrl: videoOn ? endImageUrl : undefined,
+      images: imagesOn ? images : [],
+      videos: videoOn ? videos : [],
+      audios: videoOn ? audios : [],
       count: providerCount(body.num_generations, provider),
+      ...(kind === "audio" && voice ? { voice } : {}),
     },
   };
 }
@@ -120,5 +136,6 @@ export function providerJobRecord(job: ProviderJob): Record<string, unknown> {
   if (job.images.length > 0) record.input_images = job.images;
   if (job.videos.length > 0) record.input_videos = job.videos;
   if (job.audios.length > 0) record.input_audios = job.audios;
+  if (job.voice) record.voice = job.voice;
   return record;
 }
