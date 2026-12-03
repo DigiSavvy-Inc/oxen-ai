@@ -9,7 +9,7 @@ export STUDIO=https://studio.digisavvy.dev   # your Studio origin
 export TOKEN=dss_...                         # the token from Settings, never commit it
 ```
 
-JSON errors are `{ "error": "..." }`. Field-level detail for each route is in [studio-api-for-agents.md](studio-api-for-agents.md).
+JSON errors are `{ "error": "..." }`. Field-level detail for each route is in [studio-api-for-agents.md](studio-api-for-agents.md). For a ready-made client, see [cli.md](cli.md) (`scripts/studio.mjs`).
 
 ## Make a token
 
@@ -61,6 +61,33 @@ curl -s "$STUDIO/api/auth/me" -H "Authorization: Bearer $TOKEN"
 #   "token": { "name": "Render agent", "dailyCapUsd": 5, "spentTodayUsd": 0.42 } }
 ```
 
+`GET /api/models/<id>/estimate` prices a run without queueing it, the same way the cap does. Query: `count` (1–4), `duration`, `resolution`, `quality`, `audio` (`true`/`false`), `draft`, `reference_task`.
+
+```bash
+curl -s "$STUDIO/api/models/<model id>/estimate?count=2&duration=8" -H "Authorization: Bearer $TOKEN"
+# { "model": "...", "priced": true, "amountUsd": 1.6, "label": "≈$1.60",
+#   "settings": { "count": 2, "duration": 8, "resolution": null, "quality": null, "generateAudio": null } }
+```
+
+`priced: false` means Studio has no usable price, so a token cannot run that model.
+
+## Where a run came from
+
+Every generation records its source, set by the Worker from how the request signed in:
+
+| Field | Browser session | API token |
+| --- | --- | --- |
+| `source` | `"web"` | `"api"` |
+| `sourceTokenId` | `null` | the token's id |
+| `sourceTokenName` | `null` | the token's name when the run was made |
+| `clientNote` | `null` | the request's `client_note`, or `null` |
+
+A `source` (or token) field in the request body is ignored. All outputs of one request share the same source. Generations made before this was recorded read as `"web"`. These fields are on `POST /api/generate`, `GET /api/generations`, `GET /api/generations/:id`, and each job in `GET /api/projects/:id/jobs`.
+
+A token request to `POST /api/generate` may send `client_note`: what the run is for, such as `"The Sponsor, shot 14 extension"`. It is trimmed to one plain line and may be 120 characters at most; a longer one gets `400` and nothing is queued. A browser request's `client_note` is ignored.
+
+The library filters by source: `GET /api/generations?scope=library&source=web` or `source=api`, and with `source=api`, `token=<sourceTokenId>` for one token. The library response adds `sourceTokens`: `[{ "id", "name" }]`, the tokens that made runs on this profile, newest first.
+
 ## What a token can call
 
 Generate, read, and organise. Nothing else.
@@ -68,7 +95,7 @@ Generate, read, and organise. Nothing else.
 | Method | Path |
 | --- | --- |
 | GET | `/api/health`, `/api/auth/me`, `/api/billing/credits`, `/api/oxen/queue` |
-| GET | `/api/models`, `/api/models/*` (search, references, favorites, one model) |
+| GET | `/api/models`, `/api/models/*` (search, references, favorites, one model, `/:id/estimate`) |
 | POST | `/api/upload`, `/api/media/renew` |
 | GET | `/api/media/*` |
 | POST | `/api/generate` |
@@ -111,8 +138,10 @@ Pass `url` back on generate, for example in `images`.
 
 ```bash
 curl -s "$STUDIO/api/generate" -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  -d '{"mode":"text-to-image","model":"<model id>","prompt":"a red bicycle on wet asphalt","num_generations":1}'
-# { "generations": [ { "id": "<generation id>", "status": "queued", "resultUrl": null, ... } ] }
+  -d '{"mode":"text-to-image","model":"<model id>","prompt":"a red bicycle on wet asphalt","num_generations":1,
+       "client_note":"Sponsor deck cover"}'
+# { "generations": [ { "id": "<generation id>", "status": "queued", "resultUrl": null,
+#     "source": "api", "sourceTokenName": "Render agent", "clientNote": "Sponsor deck cover", ... } ] }
 ```
 
 One `id` per output. Poll each one.
