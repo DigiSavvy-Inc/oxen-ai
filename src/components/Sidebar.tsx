@@ -17,7 +17,8 @@ import {
   isUnfinishedGeneration,
   type GenerationBatch,
 } from "../lib/batches";
-import type { GallerySummary, Generation, LibraryMediaFilter } from "../lib/api";
+import type { GallerySummary, Generation, LibraryMediaFilter, LibrarySourceFilter, SourceToken } from "../lib/api";
+import { apiSourceName, SOURCE_FILTERS } from "../lib/generation-source";
 import { brandMarkClass } from "../lib/branding";
 import {
   completedMedia,
@@ -168,6 +169,8 @@ function ExpandPrompt({
   model,
   mode,
   providerText,
+  sourceName,
+  note,
 }: {
   prompt: string;
   written?: string | null;
@@ -175,6 +178,10 @@ function ExpandPrompt({
   mode: string;
   /** "VideoRouter · atlascloud · $1.02 charged" (#92). Null keeps the row as it was. */
   providerText?: string | null;
+  /** The API token that made the run (#97). Null for web runs. */
+  sourceName?: string | null;
+  /** What the agent said the run was for. */
+  note?: string | null;
 }) {
   const [open, setOpen] = useState(false);
   const modelName = model.trim();
@@ -203,6 +210,14 @@ function ExpandPrompt({
         ) : null}
         {providerText ? <small className="history-provider">{providerText}</small> : null}
       </div>
+      {sourceName ? (
+        <p className="history-source-line">
+          <span className="history-source-badge is-inline" title={`Made with the API token ${sourceName}`}>
+            {sourceName}
+          </span>
+          {note ? <span className="history-client-note">{note}</span> : null}
+        </p>
+      ) : null}
       {hasPrompt ? (
         <div className={`history-prompt-panel${open ? " is-open" : ""}`}>
           <div className="history-prompt-panel-inner">
@@ -243,8 +258,10 @@ function emptyLibraryMessage(
   appliedTag: string,
   media: LibraryMediaFilter,
   loadError?: string | null,
+  source: LibrarySourceFilter = "",
 ): string {
   if (loadError) return loadError;
+  if (source) return source === "api" ? "No API runs match." : "No web app runs match.";
   const kind = media ? mediaFilterLabel(media) : "";
   if (appliedTag.trim() && kind) return `No ${kind} with that tag.`;
   if (kind) return `No ${kind} yet.`;
@@ -274,6 +291,10 @@ export function Sidebar({
   onTagInput,
   media = "",
   onMedia,
+  source = "",
+  sourceToken = "",
+  sourceTokens = [],
+  onSource,
   page,
   pageCount,
   onPage,
@@ -355,6 +376,12 @@ export function Sidebar({
   onTagInput: (value: string) => void;
   media?: LibraryMediaFilter;
   onMedia?: (value: LibraryMediaFilter) => void;
+  /** Web app or API runs (#97). The row shows once any token has made a run. */
+  source?: LibrarySourceFilter;
+  /** With source "api", one token's id; empty is every token. */
+  sourceToken?: string;
+  sourceTokens?: SourceToken[];
+  onSource?: (value: LibrarySourceFilter, token?: string) => void;
   page: number;
   pageCount: number;
   onPage: (page: number) => void;
@@ -621,6 +648,8 @@ export function Sidebar({
     const dragItems = historyItemsForGallery(batch.items);
     const batchIds = batch.items.map((item) => item.id);
     const batchPicked = batchIds.length > 0 && batchIds.every((id) => livePicked.includes(id));
+    // Every output of one request shares its source.
+    const sourceName = apiSourceName(cover ?? batch.items[0] ?? {});
     return (
       <div
         key={batch.id}
@@ -689,6 +718,11 @@ export function Sidebar({
             </span>
           ) : null}
           {multi ? <span className="history-count">{batch.items.length}</span> : null}
+          {sourceName ? (
+            <span className="history-source-badge" title={`Made with the API token ${sourceName}`}>
+              {sourceName}
+            </span>
+          ) : null}
           {onDelete ? (
             <DeleteMenu
               className="media-delete"
@@ -897,6 +931,37 @@ export function Sidebar({
             </button>
           ) : null}
         </div>
+        {onSource && (sourceTokens.length > 0 || source) ? (
+          <div className="history-kind" role="radiogroup" aria-label="Made in">
+            {SOURCE_FILTERS.map((filter) => (
+              <button
+                key={filter.id || "all"}
+                type="button"
+                role="radio"
+                aria-checked={source === filter.id}
+                className={`ghost-btn${source === filter.id ? " active" : ""}`}
+                onClick={() => onSource(filter.id)}
+              >
+                {filter.label}
+              </button>
+            ))}
+            {source === "api" && sourceTokens.length > 0 ? (
+              <select
+                className="history-token-select"
+                aria-label="API token"
+                value={sourceToken}
+                onChange={(event) => onSource("api", event.target.value)}
+              >
+                <option value="">Every token</option>
+                {sourceTokens.map((token) => (
+                  <option key={token.id} value={token.id}>
+                    {token.name}
+                  </option>
+                ))}
+              </select>
+            ) : null}
+          </div>
+        ) : null}
         <input
           className="tag-filter-input"
           value={tagInput}
@@ -987,7 +1052,7 @@ export function Sidebar({
             </div>
           ) : batches.length === 0 ? (
             <div className="history-empty">
-              {emptyLibraryMessage(appliedTag, media, loadError)}
+              {emptyLibraryMessage(appliedTag, media, loadError, source)}
             </div>
           ) : (
             chunkBatches(batches).map((row) => {
@@ -1196,6 +1261,8 @@ export function Sidebar({
                             model={preview.model}
                             mode={preview.mode}
                             providerText={generationProviderText(preview, providerNames === true)}
+                            sourceName={apiSourceName(preview)}
+                            note={preview.clientNote}
                           />
                         ) : null}
                         {expandVisible.fitOpen && canFit && preview.resultUrl ? (

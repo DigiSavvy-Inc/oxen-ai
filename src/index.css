@@ -3868,6 +3868,55 @@ button.history-expand-preview {
   padding: 4px 8px;
 }
 
+/* #97: which API token made a run. Web runs show nothing. */
+.history-token-select {
+  border: 1px solid var(--border);
+  background: var(--neutral-1);
+  border-radius: 8px;
+  padding: 3px 6px;
+  font-size: 12px;
+  max-width: 14rem;
+}
+
+.history-source-badge {
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
+  z-index: 2;
+  max-width: calc(100% - 40px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--neutral-1) 90%, transparent);
+  color: var(--text);
+  font-size: 10px;
+  line-height: 1.3;
+  pointer-events: none;
+}
+
+.history-source-badge.is-inline {
+  position: static;
+  max-width: 14rem;
+  flex: none;
+}
+
+.history-source-line {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 4px 0 0;
+  min-width: 0;
+}
+
+.history-client-note {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
 .history-bulk {
   display: flex;
   flex-wrap: wrap;
