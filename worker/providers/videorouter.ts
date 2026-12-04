@@ -236,15 +236,17 @@ export function videoEditId(id: string): boolean {
 
 /**
  * A video edit model: it takes the clip as `input_video_url` and a prompt. Both the edit rows'
- * capability shape and an edit id (`videoEditId`) are required; neither alone is enough.
+ * capability shape and an edit id (`videoEditId`) are required; neither alone is enough. The shape
+ * must be stated exactly (`false` / `null`): a row that leaves a field out says nothing about it.
  */
 export function isVideoEditModel(model: VideoRouterModel): boolean {
-  const caps = model.capabilities ?? {};
+  const caps = model.capabilities;
+  if (!caps) return false;
   return (
     modelKind(model) === "video" &&
-    caps.start_image_url !== true &&
-    caps.input_references == null &&
-    caps.duration_secs == null &&
+    caps.start_image_url === false &&
+    caps.input_references === null &&
+    caps.duration_secs === null &&
     model.pricing?.unit === "second" &&
     videoEditId(model.id)
   );

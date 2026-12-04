@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { clipSecsToSend, editClipSecsField, measureClipSeconds } from "../src/lib/clip-length";
 import {
   providerModelControls,
   providerModelEntries,
@@ -117,6 +118,15 @@ describe("which rows are edit models", () => {
     for (const id of ["fal/genjutsu-edit", "wavespeed/wan-animate-mix-edit", "pika/pikadditions-edit", "x/restyle-edit"]) {
       expect(isVideoEditModel(editShape(id))).toBe(false);
     }
+  });
+
+  it("needs each shape field stated: a row that leaves one out says nothing, so an edit id is not enough", () => {
+    for (const field of ["start_image_url", "input_references", "duration_secs"] as const) {
+      const caps: Record<string, unknown> = { ...WAN_EDIT.capabilities };
+      delete caps[field];
+      expect(isVideoEditModel({ ...WAN_EDIT, capabilities: caps as VideoRouterModel["capabilities"] })).toBe(false);
+    }
+    expect(isVideoEditModel({ ...WAN_EDIT, capabilities: undefined })).toBe(false);
   });
 
   it("flags edit models for the composer, with no aspect ratio or duration: the output follows the clip", () => {
@@ -290,5 +300,73 @@ describe("edit, extend, and upscale models in the composer", () => {
       resolution: "1080p",
       per: "second",
     });
+  });
+});
+
+describe("the clip's length, from the browser to the quote", () => {
+  /** A stand-in for the detached <video> the composer measures a clip with. */
+  function fakeVideo(duration: number | null) {
+    const node = {
+      preload: "",
+      muted: false,
+      duration: Number.NaN,
+      onloadedmetadata: null as (() => void) | null,
+      onerror: null as (() => void) | null,
+      removeAttribute: () => {},
+      load: () => {},
+      set src(_value: string) {
+        queueMicrotask(() => {
+          if (duration == null) node.onerror?.();
+          else {
+            node.duration = duration;
+            node.onloadedmetadata?.();
+          }
+        });
+      },
+      get src() {
+        return "";
+      },
+    };
+    return node;
+  }
+
+  const clip = { kind: "video", preview: "blob:clip" };
+  const still = { kind: "image", preview: "blob:still" };
+
+  it("measures the attached clip and sends whole seconds rounded up, so the quote is never low", async () => {
+    expect(await measureClipSeconds("blob:clip", () => fakeVideo(6.2))).toBe(6.2);
+    expect(await measureClipSeconds("blob:clip", () => fakeVideo(null))).toBeNull();
+    expect(clipSecsToSend(6.2)).toBe(7);
+    expect(clipSecsToSend(6)).toBe(6);
+    expect(clipSecsToSend(Number.POSITIVE_INFINITY)).toBeUndefined();
+  });
+
+  it("adds video_secs only for an edit model whose clip has been measured", () => {
+    expect(editClipSecsField(true, [still, clip], { "blob:clip": 6.2 })).toEqual({ video_secs: 7 });
+    // Not measured yet: no length, so VideoRouter prices the longest clip and says so.
+    expect(editClipSecsField(true, [clip], {})).toEqual({});
+    // Other models: a video reference is not a clip to price by length.
+    expect(editClipSecsField(false, [clip], { "blob:clip": 6.2 })).toEqual({});
+  });
+
+  it("carries the measured length through the request to input_video_secs in the estimate", async () => {
+    const seconds = await measureClipSeconds(clip.preview, () => fakeVideo(5.4));
+    const field = editClipSecsField(true, [clip], seconds != null ? { [clip.preview]: seconds } : {});
+    const estimates: Array<Record<string, unknown>> = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input)).pathname;
+      if (path === "/v1/models") return Response.json({ data: [WAN_EDIT] });
+      estimates.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+      return Response.json({ estimated_cost_usd: 0.6, request_check: {} });
+    }) as typeof fetch;
+    // The composer's quote body, as JSON-encoded and parsed on the way to the Worker.
+    const body = JSON.parse(
+      JSON.stringify({ mode: "video-to-video", model: WAN_EDIT.id, prompt: "x", videos: ["https://a/c.mp4"], ...field }),
+    ) as Record<string, unknown>;
+    const parsed = providerJobFromBody(body, videoRouterProvider);
+    if (!parsed.ok) throw new Error(parsed.message);
+    const quote = await videoRouterProvider.quote("llmr_sk_x", parsed.job, {});
+    expect(quote?.estimateUsd).toBe(0.6);
+    expect(estimates[0]).toMatchObject({ input_video_url: "https://a/c.mp4", input_video_secs: 6 });
   });
 });
