@@ -98,7 +98,8 @@ export type VideoRouterModel = {
     keyframes?: boolean;
     input_references?: { images?: number; videos?: number; audio?: number; combined?: number } | null;
     generate_audio?: boolean;
-    duration_secs?: { min?: number; max?: number; step?: number } | null;
+    /** A range, or a fixed list of lengths (`values`, e.g. `fal/veo-3.1-extend` = [7]). */
+    duration_secs?: { min?: number; max?: number; step?: number; values?: unknown } | null;
     aspect_ratios?: string[] | null;
     reference_aspect_ratios?: string[] | null;
   } | null;
@@ -118,6 +119,10 @@ export type VideoRouterControls = {
    */
   resolutions: string[] | null;
   duration: { min: number; max: number; step: number } | null;
+  /** The only lengths the model takes, in seconds, when it lists them instead of a range. */
+  durationValues?: number[] | null;
+  /** A video edit model: it changes one clip, sent as `input_video_url` (`isVideoEditModel`). */
+  sourceVideo?: boolean;
   aspectRatios: string[] | null;
   generateAudio: boolean;
   startImage: boolean;
@@ -206,6 +211,48 @@ export function imageSizeFields(option: string | null | undefined): Record<strin
 }
 
 /**
+ * Video edit models (change what is in a clip) by id. VideoRouter's model list does not mark them:
+ * 59 video rows share their shape (no start image, `input_references` null, `duration_secs` null,
+ * priced per second), and some of those are plain text-to-video (`together/wan-2.7-t2v`,
+ * `deepinfra/veo-3.1`). Only the id tells them apart, by its last path segment. Genjutsu, Wan
+ * Animate Mix, Pikadditions, `ruby`, `enhance-frame-rate`, and restyle models also take a clip, but
+ * need an image, a preset, or no prompt, so they are never edit models here.
+ */
+export const VIDEO_EDIT_IDS = {
+  suffixes: ["-edit", "-edit-video"],
+  names: ["aleph-2"],
+  excluded: /genjutsu|animate-mix|pikadditions|ruby|enhance-frame-rate|restyle/i,
+} as const;
+
+/** True when the id names an edit model (`VIDEO_EDIT_IDS`). The shape is checked separately. */
+export function videoEditId(id: string): boolean {
+  const name = (id.trim().split("/").pop() ?? "").toLowerCase();
+  if (!name || VIDEO_EDIT_IDS.excluded.test(id)) return false;
+  return (
+    VIDEO_EDIT_IDS.names.some((entry) => name === entry) ||
+    VIDEO_EDIT_IDS.suffixes.some((suffix) => name.endsWith(suffix))
+  );
+}
+
+/**
+ * A video edit model: it takes the clip as `input_video_url` and a prompt. Both the edit rows'
+ * capability shape and an edit id (`videoEditId`) are required; neither alone is enough. The shape
+ * must be stated exactly (`false` / `null`): a row that leaves a field out says nothing about it.
+ */
+export function isVideoEditModel(model: VideoRouterModel): boolean {
+  const caps = model.capabilities;
+  if (!caps) return false;
+  return (
+    modelKind(model) === "video" &&
+    caps.start_image_url === false &&
+    caps.input_references === null &&
+    caps.duration_secs === null &&
+    model.pricing?.unit === "second" &&
+    videoEditId(model.id)
+  );
+}
+
+/**
  * Image and audio models list no capabilities, so they get no controls beyond what their rate card
  * names: an image model gets the sizes its rates are keyed by (`imageSizeOptions`). Audio has none.
  */
@@ -227,6 +274,12 @@ export function controlsFromVideoRouterModel(model: VideoRouterModel): VideoRout
   const min = finiteNumber(span?.min);
   const max = finiteNumber(span?.max);
   const step = finiteNumber(span?.step);
+  const durationValues = Array.isArray(span?.values)
+    ? [...new Set(span.values.map(finiteNumber).filter((value): value is number => value != null && value > 0))].sort(
+        (a, b) => a - b,
+      )
+    : [];
+  const sourceVideo = isVideoEditModel(model);
   const refs = caps.input_references;
   const references = refs
     ? {
@@ -243,8 +296,16 @@ export function controlsFromVideoRouterModel(model: VideoRouterModel): VideoRout
     unit,
     resolutions: resolutions.length > 0 ? resolutions : null,
     duration:
-      min != null && max != null && max >= min ? { min, max, step: step != null && step > 0 ? step : 1 } : null,
-    aspectRatios: Array.isArray(caps.aspect_ratios) && caps.aspect_ratios.length > 0 ? [...caps.aspect_ratios] : null,
+      durationValues.length === 0 && min != null && max != null && max >= min
+        ? { min, max, step: step != null && step > 0 ? step : 1 }
+        : null,
+    durationValues: durationValues.length > 0 ? durationValues : null,
+    sourceVideo,
+    // An edit model's output follows the clip, so it has no aspect ratio to choose.
+    aspectRatios:
+      !sourceVideo && Array.isArray(caps.aspect_ratios) && caps.aspect_ratios.length > 0
+        ? [...caps.aspect_ratios]
+        : null,
     generateAudio: caps.generate_audio === true,
     startImage: caps.start_image_url === true,
     endImage: caps.end_image_url === true,
@@ -267,8 +328,47 @@ export function providerRouting(settings: ProviderSettings): { allow_fallbacks: 
   return { allow_fallbacks: settings.allowFallbacks === true };
 }
 
-/** One VideoRouter job body (the same body prices a quote). References must be https URLs. */
-export function videoRouterBody(job: ProviderJob, settings: ProviderSettings): Record<string, unknown> {
+/**
+ * An edit model's body: the clip is `input_video_url`, never a `video_url` reference (VideoRouter
+ * refuses both together). No duration or aspect ratio: the output follows the clip. Images go in
+ * `input_references`; VideoRouter's own 400 says when a model takes fewer. A quote sends the clip's
+ * length when Studio knows it; without one VideoRouter prices the model's longest clip and says so.
+ */
+function editRouterBody(
+  job: ProviderJob,
+  settings: ProviderSettings,
+  opts: { forQuote?: boolean },
+): Record<string, unknown> {
+  if (job.videos.length !== 1) {
+    throw new VideoRouterError("This edit model takes exactly one video: the clip to change", 400);
+  }
+  const body: Record<string, unknown> = {
+    model: job.model.trim(),
+    prompt: job.prompt.trim(),
+    input_video_url: job.videos[0],
+  };
+  if (opts.forQuote && job.videoSecs != null && Number.isFinite(job.videoSecs) && job.videoSecs > 0) {
+    body.input_video_secs = job.videoSecs;
+  }
+  if (job.resolution) body.resolution = job.resolution;
+  if (typeof job.generateAudio === "boolean") body.generate_audio = job.generateAudio;
+  if (job.images.length > 0) {
+    body.input_references = job.images.map((url) => ({ type: "image_url" as const, image_url: { url } }));
+  }
+  body.provider = providerRouting(settings);
+  return body;
+}
+
+/**
+ * One VideoRouter job body (the same body prices a quote). References must be https URLs. An edit
+ * model (`isVideoEditModel`) gets `editRouterBody`; every other model's body is the one below.
+ */
+export function videoRouterBody(
+  job: ProviderJob,
+  settings: ProviderSettings,
+  opts: { edit?: boolean; forQuote?: boolean } = {},
+): Record<string, unknown> {
+  if (opts.edit) return editRouterBody(job, settings, opts);
   const body: Record<string, unknown> = { model: job.model.trim(), prompt: job.prompt.trim() };
   if (job.durationSecs != null && Number.isFinite(job.durationSecs)) body.duration_secs = job.durationSecs;
   if (job.resolution) body.resolution = job.resolution;
@@ -340,11 +440,11 @@ export function routerBodyFor(
   kind: VideoRouterKind,
   job: ProviderJob,
   settings: ProviderSettings,
-  opts: { forQuote?: boolean } = {},
+  opts: { forQuote?: boolean; edit?: boolean } = {},
 ): Record<string, unknown> {
   if (kind === "image") return imageRouterBody(job, settings, opts);
   if (isAudioKind(kind)) return audioRouterBody(kind, job, settings);
-  return videoRouterBody(job, settings);
+  return videoRouterBody(job, settings, opts);
 }
 
 /** VideoRouter's `{ error: { message, type, code } }`, or the fallback. */
@@ -402,9 +502,11 @@ function estimateNotes(raw: unknown): string[] {
 /**
  * POST /pricing/estimate → a quote. `max_cost_usd` missing means the estimate is the most it costs.
  * `estimated_cost_usd: null` (token-billed or settled at cost) is a quote with no price, and its
- * `notes` say why; any other answer without a number is no quote at all.
+ * `notes` say why; any other answer without a number is no quote at all. `withNotes` keeps the
+ * estimate's `notes` on a priced quote too: an edit model priced without the clip's length is priced
+ * at its longest clip, and the note saying so shows next to the price.
  */
-export function quoteFromEstimate(data: unknown): ProviderQuote | null {
+export function quoteFromEstimate(data: unknown, opts: { withNotes?: boolean } = {}): ProviderQuote | null {
   if (!data || typeof data !== "object") return null;
   const record = data as {
     estimated_cost_usd?: unknown;
@@ -427,7 +529,8 @@ export function quoteFromEstimate(data: unknown): ProviderQuote | null {
     typeof record.max_cost_usd === "string" ? Number(record.max_cost_usd) : record.max_cost_usd,
   );
   const maxUsd = rawMax != null && rawMax >= estimateUsd ? rawMax : estimateUsd;
-  return { estimateUsd, maxUsd, notes: quoteNotes(record.request_check) };
+  const notes = quoteNotes(record.request_check);
+  return { estimateUsd, maxUsd, notes: opts.withNotes ? [...estimateNotes(record.notes), ...notes] : notes };
 }
 
 /** The quote for `count` separate jobs. */
@@ -677,6 +780,16 @@ export async function routerKindForJob(key: string, job: ProviderJob): Promise<V
   return kind;
 }
 
+/**
+ * True when a video job is for an edit model. The list is only read when the id looks like one
+ * (`videoEditId`), so every other job sends exactly what it did before.
+ */
+export async function isEditJob(key: string, job: ProviderJob): Promise<boolean> {
+  if (job.kind !== "video" || !videoEditId(job.model)) return false;
+  const listed = (await listVideoRouterModels(key)).find((model) => model.id === job.model.trim());
+  return listed ? isVideoEditModel(listed) : false;
+}
+
 function endpointPath(kind: VideoRouterKind): string {
   return VIDEOROUTER_ENDPOINTS[kind].replace(/^\/v1/, "");
 }
@@ -803,9 +916,10 @@ export async function enqueueVideoRouterJobs(
   job: ProviderJob,
   settings: ProviderSettings,
   newKey: () => string = () => crypto.randomUUID(),
+  opts: { edit?: boolean } = {},
 ): Promise<ProviderEnqueued[]> {
   const count = Math.min(Math.max(Math.floor(job.count) || 1, 1), VIDEOROUTER_MAX_COUNT);
-  const body = JSON.stringify(videoRouterBody(job, settings));
+  const body = JSON.stringify(videoRouterBody(job, settings, opts));
   const created: ProviderEnqueued[] = [];
   for (let index = 0; index < count; index += 1) {
     try {
@@ -870,16 +984,21 @@ export const videoRouterProvider: Provider = {
   listModels: async (key) => (await listVideoRouterModels(key)).map(controlsFromVideoRouterModel),
   quote: async (key, job, settings) => {
     const kind = await routerKindForJob(key, job);
+    const edit = await isEditJob(key, job);
     const quote = quoteFromEstimate(
       await videoRouterFetch(key, "/pricing/estimate", {
         method: "POST",
-        body: JSON.stringify(routerBodyFor(kind, job, settings, { forQuote: true })),
+        body: JSON.stringify(routerBodyFor(kind, job, settings, { forQuote: true, edit })),
       }),
+      { withNotes: edit },
     );
     if (!quote || kind !== "image" || job.images.length === 0) return quote;
     return { ...quote, notes: [...quote.notes, IMAGE_REFERENCE_NOTE] };
   },
-  enqueue: (key, job, settings) => enqueueVideoRouterJobs(key, job as ProviderJob, settings),
+  enqueue: async (key, job, settings) =>
+    enqueueVideoRouterJobs(key, job as ProviderJob, settings, undefined, {
+      edit: await isEditJob(key, job as ProviderJob),
+    }),
   answersInline: (job) => job.kind !== "video",
   run: async (key, job, settings, idempotencyKey) => {
     const kind = await routerKindForJob(key, job);

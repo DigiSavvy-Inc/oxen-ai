@@ -218,6 +218,10 @@ function supportsMode(controls: VideoRouterControls, mode: GenerationMode | null
   // which read references, and the quote says so plainly in Image → Image (IMAGE_REFERENCE_NOTE).
   if (kind === "image") return mode === "text-to-image" || mode === "image-to-image";
   if (kind !== "video") return mode === "text-to-audio";
+  // Upscalers (priced `variable`) take no prompt and are not a feature here: never offered.
+  if (controls.unit === "variable") return false;
+  // An edit model changes one clip, so it is only offered where a video is attached.
+  if (controls.sourceVideo) return mode === "video-to-video";
   switch (mode) {
     case "text-to-video":
       return true;
@@ -242,8 +246,10 @@ export function providerModelEntries(models: readonly VideoRouterControls[], mod
           : kind === "video"
             ? [
                 "text",
-                ...(controls.startImage || (controls.references?.images ?? 0) > 0 ? ["image"] : []),
-                ...((controls.references?.videos ?? 0) > 0 ? ["video"] : []),
+                ...(controls.sourceVideo || controls.startImage || (controls.references?.images ?? 0) > 0
+                  ? ["image"]
+                  : []),
+                ...(controls.sourceVideo || (controls.references?.videos ?? 0) > 0 ? ["video"] : []),
               ]
             : ["text"];
       return {
@@ -306,6 +312,22 @@ export function providerModelControls(controls: VideoRouterControls, mode: Gener
         : [];
     return plainControls(controls, slots);
   }
+  if (controls.sourceVideo) {
+    // An edit model: exactly one clip, always sent (video is not a citable kind, so the rule that
+    // only cited files go out never holds it back), and images it may read, cited like any other.
+    // No duration or aspect ratio: the output follows the clip. Image limits are VideoRouter's to
+    // state; its 400 is shown in its own words.
+    return {
+      ...plainControls(controls, [
+        { field: "input_videos", kind: "video", required: true, maxItems: 1, asArray: true },
+        { field: "input_images", kind: "image", required: false, maxItems: PROVIDER_REFS_MAX, asArray: true },
+      ]),
+      mentionKinds: ["image"],
+      generateAudio: controls.generateAudio,
+      generateAudioDefault: controls.generateAudio ? true : null,
+      sourceVideo: true,
+    };
+  }
   const refs = controls.references;
   const slots: MediaSlot[] = [];
   if (refs && refs.images > 0) {
@@ -321,9 +343,12 @@ export function providerModelControls(controls: VideoRouterControls, mode: Gener
   return {
     modelId: controls.modelId,
     aspectRatios: controls.aspectRatios,
-    duration: controls.duration
-      ? { kind: "int", min: controls.duration.min, max: controls.duration.max, step: controls.duration.step }
-      : null,
+    // A model that lists its lengths (`duration_secs.values`) offers only those.
+    duration: controls.durationValues?.length
+      ? { kind: "enum", values: controls.durationValues.map(String) }
+      : controls.duration
+        ? { kind: "int", min: controls.duration.min, max: controls.duration.max, step: controls.duration.step }
+        : null,
     seed: false,
     generateAudio: controls.generateAudio,
     generateAudioDefault: controls.generateAudio ? true : null,
@@ -382,10 +407,27 @@ function cheapestRate(rates: [string, number][]): [string, number] | undefined {
  * song, sound-effect, and speech rates (#94) are priced per their unit; an unknown unit has none.
  */
 export function providerModelPrice(
-  controls: Pick<VideoRouterControls, "rates" | "duration"> & Partial<Pick<VideoRouterControls, "kind" | "unit">>,
+  controls: Pick<VideoRouterControls, "rates" | "duration"> &
+    Partial<Pick<VideoRouterControls, "kind" | "unit" | "durationValues" | "sourceVideo">>,
   opts: { duration: unknown; resolution: string; count: number },
 ): ModelPrice | null {
   const kind = controls.kind ?? "video";
+  if (kind === "video" && controls.sourceVideo) {
+    // An edit model is billed on the clip's seconds, which the menu does not know: its rate.
+    const rates = pricedRates(controls.rates);
+    const [key, rate] =
+      rates.find(([entry]) => entry === opts.resolution) ??
+      rates.find(([entry]) => entry === "*") ??
+      cheapestRate(rates) ??
+      [];
+    if (key == null || rate == null) return null;
+    return {
+      usd: round4(rate * (1 + VIDEOROUTER_FEE_RATE)),
+      seconds: null,
+      resolution: key === "*" ? null : key,
+      per: "second",
+    };
+  }
   if (kind !== "video") {
     const rates = pricedRates(controls.rates);
     if (rates.length === 0) return null;
@@ -420,7 +462,12 @@ export function providerModelPrice(
   const [key, rate] = asked ?? flat ?? cheapest ?? rates[0]!;
   const wanted = typeof opts.duration === "string" ? Number(opts.duration) : opts.duration;
   let seconds = typeof wanted === "number" && Number.isFinite(wanted) && wanted > 0 ? wanted : 5;
-  if (controls.duration) seconds = Math.min(Math.max(seconds, controls.duration.min), controls.duration.max);
+  const listed = controls.durationValues ?? [];
+  if (listed.length > 0) {
+    seconds = listed.reduce((best, value) => (Math.abs(value - seconds) < Math.abs(best - seconds) ? value : best));
+  } else if (controls.duration) {
+    seconds = Math.min(Math.max(seconds, controls.duration.min), controls.duration.max);
+  }
   const count = Math.max(1, Math.floor(opts.count) || 1);
   const total = rate * seconds * (1 + VIDEOROUTER_FEE_RATE) * count;
   return { usd: Math.round(total * 10_000) / 10_000, seconds, resolution: key === "*" ? null : key };

@@ -29,6 +29,8 @@ export type ProviderRequestBody = {
   num_generations?: unknown;
   /** A speech model's voice id. */
   voice?: unknown;
+  /** The attached clip's length in seconds, when the browser knows it (edit models' quote). */
+  video_secs?: unknown;
 };
 
 export type ParsedProviderJob =
@@ -95,6 +97,11 @@ export function providerJobFromBody(
   const rawDuration = typeof body.duration === "string" ? Number(body.duration) : body.duration;
   const durationSecs =
     typeof rawDuration === "number" && Number.isFinite(rawDuration) && rawDuration > 0 ? rawDuration : undefined;
+  const rawVideoSecs = typeof body.video_secs === "string" ? Number(body.video_secs) : body.video_secs;
+  const videoSecs =
+    videoOn && videos.length > 0 && typeof rawVideoSecs === "number" && Number.isFinite(rawVideoSecs) && rawVideoSecs > 0
+      ? rawVideoSecs
+      : undefined;
   return {
     ok: true,
     mode,
@@ -113,6 +120,7 @@ export function providerJobFromBody(
       audios: videoOn ? audios : [],
       count: providerCount(body.num_generations, provider),
       ...(kind === "audio" && voice ? { voice } : {}),
+      ...(videoSecs != null ? { videoSecs } : {}),
     },
   };
 }

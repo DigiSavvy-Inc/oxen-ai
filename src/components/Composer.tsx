@@ -2455,7 +2455,11 @@ export function Composer(props: Props) {
           <p className="composer-hint">This model needs at least one reference image.</p>
         ) : null}
         {slotRequired(props.controls, "video", props.mode) && !taskHint ? (
-          <p className="composer-hint">This model needs a reference video.</p>
+          <p className="composer-hint">
+            {props.controls?.sourceVideo
+              ? "This model changes one video. Attach the clip and say in the prompt what to change."
+              : "This model needs a reference video."}
+          </p>
         ) : null}
         {taskHint ? <p className="composer-hint">{taskHint}</p> : null}
         {props.mode === "chat" && props.models.length === 0 ? (

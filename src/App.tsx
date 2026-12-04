@@ -212,6 +212,7 @@ import { DEFAULT_HISTORY_PAGE_SIZE } from "../worker/history-page-size";
 import { DEFAULT_VIDEO_THUMB_SECONDS } from "../worker/video-thumb";
 import { deliveryForRun } from "./lib/model-prompt";
 import { copyText, PASTE_IMAGE_FORMATS } from "./lib/clipboard";
+import { editClip, editClipSecsField, measureClipSeconds } from "./lib/clip-length";
 import { defaultGalleryHandle } from "../worker/gallery-handle";
 import {
   expandNameText,
@@ -1870,6 +1871,24 @@ export default function App() {
   const sentStaged = mentionSplit.sent;
   const heldStaged = useMemo(() => new Set(mentionSplit.held), [mentionSplit]);
   const mentionMoves = useMemo(() => sentRenumbering(staged, sentStaged), [sentStaged, staged]);
+  // An edit model is priced by its clip's length, so the clip is measured once and the length rides
+  // on the quote and the job. Until it is known the quote prices the longest clip and says so.
+  const [clipLengths, setClipLengths] = useState<Record<string, number>>({});
+  const clipToMeasure = editClip(controls?.sourceVideo, sentStaged)?.preview ?? null;
+  useEffect(() => {
+    if (!clipToMeasure || clipLengths[clipToMeasure] != null) return;
+    let live = true;
+    void measureClipSeconds(clipToMeasure).then((seconds) => {
+      if (live && seconds != null) setClipLengths((prev) => ({ ...prev, [clipToMeasure]: seconds }));
+    });
+    return () => {
+      live = false;
+    };
+  }, [clipToMeasure, clipLengths]);
+  const clipSecsField = useMemo(
+    () => editClipSecsField(controls?.sourceVideo, sentStaged, clipLengths),
+    [clipLengths, controls?.sourceVideo, sentStaged],
+  );
 
   // The provider's own quote for this press (free on VideoRouter), asked again a moment after the
   // settings stop changing. References only change the price by kind and count, so local files are
@@ -1911,9 +1930,11 @@ export default function App() {
     if (refs.images) body.images = Array(refs.images).fill(local);
     if (refs.videos) body.videos = Array(refs.videos).fill(local);
     if (refs.audios) body.audios = Array(refs.audios).fill(local);
+    Object.assign(body, clipSecsField);
     return JSON.stringify(body);
   }, [
     activeProvider,
+    clipSecsField,
     mode,
     model,
     controls,
@@ -4207,6 +4228,7 @@ export default function App() {
         const locked = lockedDuration(controls?.durationLock, task, controls?.duration ?? null, sent);
         if (locked != null && locked !== "") payload.duration = locked;
       }
+      Object.assign(payload, clipSecsField);
       if (seed.trim()) payload.seed = Number(seed);
       if (controls?.generateAudio) payload.generate_audio = generateAudio;
       if (controls?.draft) payload.draft = draft;

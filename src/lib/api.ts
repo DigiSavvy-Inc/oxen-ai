@@ -111,6 +111,8 @@ export type ModelControls = {
   resolutionDraftLock?: string | null;
   /** Start and end frame inputs. Null or missing when the model has no end frame. */
   frames?: { references: boolean; firstFace: boolean; lastFace: boolean } | null;
+  /** A video edit model: it changes the one attached clip as the prompt says. */
+  sourceVideo?: boolean;
 };
 
 export type SharedOxenParams = {
