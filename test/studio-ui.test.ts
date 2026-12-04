@@ -1462,7 +1462,8 @@ describe("library peek variations", () => {
     expect(media).toContain("pointerSwipe");
     expect(media).toContain("onPointerMove");
     expect(media).toContain("fullsize-track");
-    expect(media).toContain("translate3d");
+    expect(media).not.toContain("translate3d");
+    expect(media).not.toMatch(/placeTrack|TRACK_EASE/);
     expect(media).toContain("!actualSize && slides.length > 1");
     expect(canvas).toContain("slides={slides}");
     expect(peek).toContain("slides={slides}");

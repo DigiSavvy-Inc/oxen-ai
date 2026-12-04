@@ -1,22 +1,10 @@
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type MouseEvent,
-  type PointerEvent,
-  type TransitionEvent,
-} from "react";
-import { createPortal, flushSync } from "react-dom";
+import { useCallback, useEffect, useRef, useState, type MouseEvent, type PointerEvent } from "react";
+import { createPortal } from "react-dom";
 import {
   acceptsSwipePointer,
   pointerHitsVideoControls,
   pointerSwipe,
-  stripOffset,
   wheelSwipe,
-  type StripSlot,
-  type SwipeStep,
   type WheelAccum,
 } from "../lib/slide-swipe";
 import { StagedStill, StagedVideo } from "./StagedStill";
@@ -40,16 +28,12 @@ export type FitSlide = {
   poster?: string | null;
 };
 
-type GesturePhase = "idle" | "dragging" | "settling";
-
 type Gesture = {
   id: number;
   x: number;
   y: number;
   axis: "pending" | "x";
 };
-
-const TRACK_EASE = "transform 240ms cubic-bezier(0.22, 0.8, 0.2, 1)";
 
 function fitMediaKind(value: FitMediaKind | undefined): FitMediaKind {
   return value === "video" ? "video" : "image";
@@ -82,129 +66,34 @@ export function FullSizeMedia({
   autoPlay?: boolean;
 }) {
   const [actualSize, setActualSize] = useState(false);
-  const [phase, setPhase] = useState<GesturePhase>("idle");
-  const [cursor, setCursor] = useState(activeId ?? "");
-  const [pairSide, setPairSide] = useState<StripSlot>(1);
+  const [fittedSrc, setFittedSrc] = useState(src);
+  const [dragging, setDragging] = useState(false);
+  if (src !== fittedSrc) {
+    setFittedSrc(src);
+    setActualSize(false);
+  }
   const backdropRef = useRef<HTMLDivElement>(null);
-  const stageRef = useRef<HTMLDivElement>(null);
-  const trackRef = useRef<HTMLDivElement>(null);
   const gesture = useRef<Gesture | null>(null);
   const suppressClick = useRef(false);
-  const pendingStep = useRef<SwipeStep>(0);
-  const phaseRef = useRef<GesturePhase>("idle");
-  const cursorRef = useRef(cursor);
-  const pairSideRef = useRef(pairSide);
-  const ownStep = useRef(false);
-  const settleStarted = useRef(0);
-  cursorRef.current = cursor;
-  pairSideRef.current = pairSide;
   const active = slides.find((slide) => slide.id === activeId);
   const kind = fitMediaKind(active?.mediaType ?? mediaType);
   const poster = active?.poster ?? null;
   const slideKey = active?.id ?? src;
   const canCycle = !actualSize && slides.length > 1 && Boolean(onSlide);
   const current: FitSlide = active ?? { id: slideKey, src, alt, mediaType: kind, poster };
-  const shownId = cursor || current.id;
-  if (activeId && activeId !== cursor && phaseRef.current === "idle" && !ownStep.current) {
-    cursorRef.current = activeId;
-    setCursor(activeId);
-  }
 
   const step = useCallback(
     (delta: number) => {
-      if (!canCycle || !onSlide) return;
+      if (!canCycle || !onSlide || delta === 0) return;
       const upcoming = slideAt(slides, activeId, delta);
       if (upcoming) onSlide(upcoming.id);
     },
     [canCycle, slides, activeId, onSlide],
   );
   const stepRef = useRef(step);
-  stepRef.current = step;
-
-  function setGesturePhase(nextPhase: GesturePhase) {
-    phaseRef.current = nextPhase;
-    setPhase(nextPhase);
-  }
-
-  function placeTrack(offset: number, animate: boolean) {
-    const node = trackRef.current;
-    if (!node) return;
-    node.style.transition = animate ? TRACK_EASE : "none";
-    node.style.transform = `translate3d(${offset}px, 0, 0)`;
-  }
-
-  const slidesRef = useRef(slides);
-  slidesRef.current = slides;
-  const onSlideRef = useRef(onSlide);
-  onSlideRef.current = onSlide;
-
-  const commitSettle = useCallback(() => {
-    if (phaseRef.current !== "settling") return;
-    const delta = pendingStep.current;
-    pendingStep.current = 0;
-    setGesturePhase("idle");
-    if (!delta) {
-      placeTrack(0, false);
-      return;
-    }
-    const list = slidesRef.current;
-    const upcoming = slideAt(list, cursorRef.current, delta);
-    if (!upcoming || upcoming.id === cursorRef.current) {
-      placeTrack(0, false);
-      return;
-    }
-    // Leave the track where the animation ended. The layout effect snaps it
-    // back only after this slide is the centered one, so the old image cannot
-    // flash through.
-    ownStep.current = true;
-    cursorRef.current = upcoming.id;
-    setCursor(upcoming.id);
-    onSlideRef.current?.(upcoming.id);
-  }, []);
-  const commitRef = useRef(commitSettle);
-  commitRef.current = commitSettle;
-
-  function parkPair(side: StripSlot) {
-    if (slidesRef.current.length !== 2 || side === 0 || pairSideRef.current === side) return;
-    pairSideRef.current = side;
-    flushSync(() => setPairSide(side));
-  }
-
-  function beginSettle(delta: SwipeStep) {
-    if (phaseRef.current === "settling") return;
-    const width = stageRef.current?.clientWidth ?? 0;
-    if (delta !== 0 && width <= 0) {
-      stepRef.current(delta);
-      return;
-    }
-    settleStarted.current = performance.now();
-    if (delta === 0) {
-      pendingStep.current = 0;
-      setGesturePhase("settling");
-      placeTrack(0, true);
-      return;
-    }
-    parkPair(delta > 0 ? 1 : -1);
-    pendingStep.current = delta;
-    setGesturePhase("settling");
-    placeTrack(delta > 0 ? -width : width, true);
-  }
-
-  useLayoutEffect(() => {
-    if (!ownStep.current || !canCycle || phaseRef.current !== "idle") return;
-    ownStep.current = false;
-    placeTrack(0, false);
-  }, [canCycle, cursor]);
-
   useEffect(() => {
-    setActualSize(false);
-  }, [src]);
-
-  useEffect(() => {
-    if (phase !== "settling") return;
-    const timer = window.setTimeout(() => commitRef.current(), 480);
-    return () => window.clearTimeout(timer);
-  }, [phase]);
+    stepRef.current = step;
+  }, [step]);
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
@@ -218,7 +107,7 @@ export function FullSizeMedia({
       if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
       event.preventDefault();
       event.stopPropagation();
-      beginSettle(event.key === "ArrowLeft" ? -1 : 1);
+      stepRef.current(event.key === "ArrowLeft" ? -1 : 1);
     }
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
@@ -240,8 +129,7 @@ export function FullSizeMedia({
         accum.locked = false;
       }, 320);
       if (horizontal || accum.locked || delta !== 0) event.preventDefault();
-      if (delta === 0) return;
-      beginSettle(delta);
+      stepRef.current(delta);
     }
     node.addEventListener("wheel", onWheel, { passive: false });
     return () => {
@@ -263,7 +151,6 @@ export function FullSizeMedia({
   function onPointerDown(event: PointerEvent<HTMLDivElement>) {
     suppressClick.current = false;
     if (!canCycle || !event.isPrimary || !acceptsSwipePointer(event.pointerType)) return;
-    if (phaseRef.current === "settling") return;
     if (blocksSwipe(event)) return;
     gesture.current = { id: event.pointerId, x: event.clientX, y: event.clientY, axis: "pending" };
   }
@@ -281,9 +168,7 @@ export function FullSizeMedia({
       }
       start.axis = "x";
       suppressClick.current = true;
-      if (dx < 0) parkPair(1);
-      else parkPair(-1);
-      setGesturePhase("dragging");
+      setDragging(true);
       try {
         event.currentTarget.setPointerCapture(event.pointerId);
       } catch {
@@ -291,7 +176,6 @@ export function FullSizeMedia({
         // completes when the finger lifts over the lightbox.
       }
     }
-    placeTrack(dx, false);
   }
 
   function onPointerUp(event: PointerEvent<HTMLDivElement>) {
@@ -299,23 +183,15 @@ export function FullSizeMedia({
     gesture.current = null;
     if (!start || start.id !== event.pointerId) return;
     if (start.axis !== "x") return;
-    const delta = pointerSwipe(start, { x: event.clientX, y: event.clientY });
-    beginSettle(delta);
+    setDragging(false);
+    step(pointerSwipe(start, { x: event.clientX, y: event.clientY }));
   }
 
   function onPointerCancel(event: PointerEvent<HTMLDivElement>) {
     const start = gesture.current;
     if (!start || start.id !== event.pointerId) return;
     gesture.current = null;
-    if (start.axis === "x") beginSettle(0);
-  }
-
-  function onTrackEnd(event: TransitionEvent<HTMLDivElement>) {
-    if (event.propertyName !== "transform") return;
-    if (event.target !== event.currentTarget) return;
-    if (phaseRef.current !== "settling") return;
-    if (performance.now() - settleStarted.current < 200) return;
-    commitRef.current();
+    setDragging(false);
   }
 
   function onClickCapture(event: MouseEvent<HTMLDivElement>) {
@@ -376,18 +252,10 @@ export function FullSizeMedia({
     );
   }
 
-  const activeIndex = Math.max(0, slides.findIndex((slide) => slide.id === shownId));
-  const windowSlides = canCycle
-    ? slides.flatMap((slide, index) => {
-        const offset = stripOffset(index, activeIndex, slides.length, pairSide);
-        return offset == null ? [] : [{ slide, offset }];
-      })
-    : [];
-
   return createPortal(
     <div
       ref={backdropRef}
-      className={`fullsize-backdrop${actualSize ? " is-actual" : ""}${canCycle ? " is-swipeable" : ""}${phase === "dragging" ? " is-dragging" : ""}${phase === "settling" ? " is-settling" : ""}`}
+      className={`fullsize-backdrop${actualSize ? " is-actual" : ""}${canCycle ? " is-swipeable" : ""}${dragging ? " is-dragging" : ""}`}
       role="dialog"
       aria-modal="true"
       aria-label={alt}
@@ -408,7 +276,7 @@ export function FullSizeMedia({
           aria-label="Previous"
           onClick={(event) => {
             event.stopPropagation();
-            beginSettle(-1);
+            step(-1);
           }}
         >
           ‹
@@ -421,25 +289,16 @@ export function FullSizeMedia({
           aria-label="Next"
           onClick={(event) => {
             event.stopPropagation();
-            beginSettle(1);
+            step(1);
           }}
         >
           ›
         </button>
       ) : null}
-      {canCycle && windowSlides.length > 0 ? (
-        <div className="fullsize-stage" ref={stageRef}>
-          <div className="fullsize-track is-cycle" ref={trackRef} onTransitionEnd={onTrackEnd}>
-            {windowSlides.map(({ slide, offset }) => (
-              <div
-                key={slide.id}
-                className={`fullsize-slide${offset === 0 ? "" : " is-peek"}`}
-                style={{ transform: `translate3d(${offset * 100}%, 0, 0)` }}
-                aria-hidden={offset === 0 ? undefined : true}
-              >
-                {renderSlide(slide, offset === 0)}
-              </div>
-            ))}
+      {canCycle ? (
+        <div className="fullsize-stage">
+          <div className="fullsize-track">
+            <div className="fullsize-slide">{renderSlide(current, true)}</div>
           </div>
         </div>
       ) : kind === "video" ? (
