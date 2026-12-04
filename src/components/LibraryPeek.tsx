@@ -13,6 +13,7 @@ import { LastFrameStill } from "./LastFrameStill";
 import { Loader } from "./Loader";
 import { PanelPlaceSwitch } from "./PanelPlace";
 import { elsewhereLabel, generationProviderText } from "../lib/providers";
+import { apiSourceName } from "../lib/generation-source";
 
 function fitSlides(variants: Generation[]): FitSlide[] {
   return variants.flatMap((item) => {
@@ -140,6 +141,12 @@ export function LibraryPeek({
           <span>{generation.model}</span>
           {generationProviderText(generation, providerNames) ? (
             <small className="library-peek-provider">{generationProviderText(generation, providerNames)}</small>
+          ) : null}
+          {apiSourceName(generation) ? (
+            <p className="history-source-line">
+              <span className="history-source-badge is-inline">{apiSourceName(generation)}</span>
+              {generation.clientNote ? <span className="history-client-note">{generation.clientNote}</span> : null}
+            </p>
           ) : null}
         </div>
         <div className="library-peek-tools">

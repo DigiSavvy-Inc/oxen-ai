@@ -7,7 +7,7 @@ All paths below are on that origin. JSON errors are `{ "error": "..." }`.
 
 ## Auth today
 
-Scripts and agents should use a personal API token (`Authorization: Bearer dss_…`), described in [api.md](api.md). Without one, `requireUser` reads the `oxen_session` cookie.
+Scripts and agents should use a personal API token (`Authorization: Bearer dss_…`), described in [api.md](api.md), or the command-line client in [cli.md](cli.md). Without one, `requireUser` reads the `oxen_session` cookie.
 
 Production sign-in is a browser GitHub OAuth redirect:
 
@@ -46,6 +46,8 @@ Send `Content-Type: application/json` and the session cookie on every step excep
 ### 1. Pick a model
 
 `GET /api/models?mode=<mode>` with a saved Oxen key returns the live catalog (`{ "mode", "models": [{ "id", "display_name", "capabilities", ... }] }`).
+
+`GET /api/models/<id>/estimate?count=&duration=&resolution=&quality=&audio=` returns `{ "priced", "amountUsd", "label", "settings" }`: what Studio would charge a token's cap for that run, with nothing queued.
 
 `GET /api/models/<id>` returns `{ "model", "controls" }`. `controls.slots` is the media the model accepts (`kind`: `image` | `video` | `audio`, `required`, `maxItems`). `controls` also lists `aspectRatios`, `duration`, `resolution`, `quality`, `outputFormat`, `background`, `seed`, `generateAudio`, and for Seed Audio `sampleRate`, `speed`, `volume`, and `pitch` when the model schema has them.
 
@@ -92,7 +94,11 @@ Reference fields the handler actually reads: `images`, `input_image`, `input_ima
 
 Optional passthrough, kept only when the model schema allows it: `aspect_ratio`, `duration`, `seed`, `generate_audio`, `quality`, `resolution`, `output_format`, `background`, `safety_tolerance`, `moderation`, `disable_safety_checker`, `enable_safety_checker`. When the schema has a safety field and the request omits it, Studio sends the least strict allowed value. `get_last_frame: true` is stored for some video models; the Worker does not extract a still. `lastFrameUrl` stays empty unless something later `POST`s `/api/generations/:id/last-frame`.
 
-Response: `{ "generations": [ { "id", "oxenGenerationId", "batchId", "status", "mediaType", "resultUrl": null, ... } ] }`. One Studio `id` per output. They share `batchId`. There is no batch fetch. Poll each `id`.
+`client_note` (token requests only): up to 120 characters on what the run is for. It is stored and returned as `clientNote`. A cookie request's note is ignored.
+
+Response: `{ "generations": [ { "id", "oxenGenerationId", "batchId", "status", "mediaType", "resultUrl": null, "source", "sourceTokenId", "sourceTokenName", "clientNote", ... } ] }`. One Studio `id` per output. They share `batchId` and `source`. There is no batch fetch. Poll each `id`.
+
+`source` is `"web"` for a browser session and `"api"` for a token, with the token's id and its name at the time. The Worker sets it from how the request signed in; a `source` in the body is ignored. Rows from before it was recorded are `"web"`.
 
 ### 4. Poll
 
@@ -101,6 +107,8 @@ Response: `{ "generations": [ { "id", "oxenGenerationId", "batchId", "status", "
 This call asks Oxen for status and, on success, copies the file into R2. Repeat until `status` is `succeeded`, `failed`, or `cancelled`. The Studio UI polls about every 3 seconds. `errorMessage` is set on failure.
 
 `GET /api/generations?scope=active` lists in-flight rows (limit 50) and does **not** refresh them from Oxen. `scope=library` (default) lists the latest 100 and also does not poll. Use the id route.
+
+`scope=library` takes `source=web` or `source=api`, and with `api`, `token=<sourceTokenId>`. Its response adds `sourceTokens` (`[{ "id", "name" }]`), the tokens that made runs on this profile.
 
 ### 5. Fetch the file
 

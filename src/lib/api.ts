@@ -1,3 +1,4 @@
+import type { GenerationSource } from "../../worker/generation-source";
 import type { AppliedLook, Look, LookGroup } from "../../worker/looks";
 import { firstSupportedMode, modelSupportsMode } from "../../worker/model-modes";
 import { estimateGenerationCost, type OxenPricing } from "../../worker/pricing";
@@ -152,6 +153,9 @@ export type InstanceBranding = {
 };
 
 export type LibraryMediaFilter = "" | "image" | "video" | "audio";
+/** All, web app runs, or API token runs (#97). */
+export type LibrarySourceFilter = "" | GenerationSource;
+export type SourceToken = { id: string; name: string };
 
 export type Generation = {
   id: string;
@@ -194,6 +198,13 @@ export type Generation = {
   prompts?: AppliedPrompt[];
   /** The prompt as written, when it differs from the prompt that was sent. */
   writtenPrompt?: string | null;
+  /** "api" when an API token made it (#97). Missing or "web" is the web app. */
+  source?: GenerationSource;
+  /** The token's name when it made the run. */
+  sourceTokenName?: string | null;
+  sourceTokenId?: string | null;
+  /** What the agent said the run was for. */
+  clientNote?: string | null;
 };
 
 export type SavedPrompt = {
@@ -705,6 +716,9 @@ export const api = {
       pageSize?: number;
       tag?: string;
       media?: LibraryMediaFilter;
+      source?: LibrarySourceFilter;
+      /** With source "api", one token's runs. */
+      token?: string;
     },
   ) => {
     const params = new URLSearchParams({ scope });
@@ -713,6 +727,8 @@ export const api = {
       if (options?.pageSize) params.set("pageSize", String(options.pageSize));
       if (options?.tag) params.set("tag", options.tag);
       if (options?.media) params.set("media", options.media);
+      if (options?.source) params.set("source", options.source);
+      if (options?.source === "api" && options.token) params.set("token", options.token);
     }
     return fetch(`/api/generations?${params}`, { signal: options?.signal }).then((r) =>
       parseJson<{
@@ -721,6 +737,8 @@ export const api = {
         pageSize?: number;
         total?: number;
         tags?: string[];
+        /** Tokens that made runs on this profile, for the API filter's token choice. */
+        sourceTokens?: SourceToken[];
       }>(r),
     );
   },

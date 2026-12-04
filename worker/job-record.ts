@@ -1,3 +1,4 @@
+import type { GenerationSourceJson, SourceRow } from "./generation-source";
 import type { AppliedLook } from "./looks";
 import type { AppliedPrompt } from "./project-prompts";
 import type { ProviderId } from "./providers/types";
@@ -72,7 +73,7 @@ export type ProjectJobJson = {
   providerHost: string | null;
   status: JobStatus;
   outputs: JobOutputJson[];
-};
+} & GenerationSourceJson;
 
 export const JOB_REFS_MAX = 96;
 export const JOB_NAME_MAX = 180;
@@ -229,7 +230,7 @@ export type JobRow = {
   /** Missing before migration 0035. */
   provider?: string | null;
   actual_cost_usd?: number | null;
-};
+} & SourceRow;
 
 /** The batch's real charge: the sum of its rows' charges, once every row has one. */
 export function batchActualCost(rows: readonly { actual_cost_usd?: unknown }[]): number | null {

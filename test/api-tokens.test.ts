@@ -357,6 +357,8 @@ describe("token scope", () => {
     "GET /api/models/search",
     "GET /api/models/references",
     "GET /api/models/:id",
+    // Read-only price check for the CLI (#97); already inside GET /api/models/*.
+    "GET /api/models/:id/estimate",
     "GET /api/billing/credits",
     "POST /api/upload",
     "POST /api/media/renew",

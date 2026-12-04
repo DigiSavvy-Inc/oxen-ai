@@ -73,6 +73,8 @@ import {
   type CreditBalance,
   type Generation,
   type LibraryMediaFilter,
+  type LibrarySourceFilter,
+  type SourceToken,
   type GenerationMode,
   type ModelControls,
   type OxenModel,
@@ -458,6 +460,9 @@ export default function App() {
   const [libraryTagInput, setLibraryTagInput] = useState("");
   const [libraryTag, setLibraryTag] = useState("");
   const [libraryMedia, setLibraryMedia] = useState<LibraryMediaFilter>("");
+  const [librarySource, setLibrarySource] = useState<LibrarySourceFilter>("");
+  const [libraryToken, setLibraryToken] = useState("");
+  const [librarySourceTokens, setLibrarySourceTokens] = useState<SourceToken[]>([]);
   const [libraryError, setLibraryError] = useState<string | null>(null);
   const [downloadingAll, setDownloadingAll] = useState(false);
   const [clearingFailed, setClearingFailed] = useState(false);
@@ -643,12 +648,15 @@ export default function App() {
       pageSize: historyPageSize,
       tag: libraryTag,
       media: libraryMedia,
+      source: librarySource,
+      token: libraryToken,
     });
     setLibraryItems(data.generations);
     setLibraryTotal(data.total ?? data.generations.length);
     setLibraryTags(data.tags ?? []);
+    setLibrarySourceTokens(data.sourceTokens ?? []);
     setGenerations((prev) => mergeGenerations(prev, data.generations));
-  }, [historyPageSize, libraryMedia, libraryPage, libraryTag]);
+  }, [historyPageSize, libraryMedia, libraryPage, librarySource, libraryTag, libraryToken]);
 
   async function replaceProfileMedia() {
     const [active, library, galleries, projectList, slotList] = await Promise.all([
@@ -669,10 +677,13 @@ export default function App() {
     setLibraryItems(library.generations);
     setLibraryTotal(library.total ?? library.generations.length);
     setLibraryTags(library.tags ?? []);
+    setLibrarySourceTokens(library.sourceTokens ?? []);
     setLibraryPage(1);
     setLibraryTag("");
     setLibraryTagInput("");
     setLibraryMedia("");
+    setLibrarySource("");
+    setLibraryToken("");
     setGallerySummaries(galleries.galleries);
     setProjectSummaries(projectList.projects);
     setLooks(projectList.looks);
@@ -4555,6 +4566,14 @@ export default function App() {
         media={libraryMedia}
         onMedia={(value) => {
           setLibraryMedia(value);
+          setLibraryPage(1);
+        }}
+        source={librarySource}
+        sourceToken={libraryToken}
+        sourceTokens={librarySourceTokens}
+        onSource={(value, token = "") => {
+          setLibrarySource(value);
+          setLibraryToken(value === "api" ? token : "");
           setLibraryPage(1);
         }}
         page={libraryPage}
