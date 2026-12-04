@@ -1,6 +1,7 @@
 -- Where each generation came from (#97). The Worker sets these from how the request signed in,
--- never from a field the client sends. Code reads rows without these columns as web runs, so a
--- deploy may go out before this migration is applied.
+-- never from a field the client sends, in the same INSERT that creates the row. Apply this
+-- migration before deploying that code: until these columns exist, /api/generate refuses with 503
+-- before anything is queued or paid, so no run is ever stored without its source.
 
 -- 'web' for a browser session, 'api' for a personal API token. The default fills every existing
 -- row with 'web': no earlier row recorded the token that made it (api_token_spend is per day,

@@ -147,7 +147,14 @@ import {
   rowSourceJson,
   type SourceRow,
 } from "./generation-source";
-import { listSourceTokens, stampGenerationSource } from "./generation-source-store";
+import {
+  generationSourceSchemaReady,
+  listSourceTokens,
+  SOURCE_INSERT_COLUMNS,
+  SOURCE_INSERT_PLACEHOLDERS,
+  SOURCE_SCHEMA_MISSING,
+  sourceInsertValues,
+} from "./generation-source-store";
 import {
   captureLastFrameRequested,
   generationParamsForStorage,
@@ -815,7 +822,7 @@ function catalogForMode(all: OxenModel[], mode: GenerationMode | null): OxenMode
   return unionModelsById(filterModelsForMode(all, mode), featuredVideoFallbacks(mode));
 }
 
-/** `source`, `api_token_*`, and `client_note` are missing before migration 0036 (web runs). */
+/** `source`, `api_token_*`, and `client_note` come from migration 0036; a row read without them is a web run. */
 type GenerationRow = SourceRow & {
   id: string;
   user_id?: string;
@@ -3249,13 +3256,15 @@ async function generateWithProvider(
     const rowParams = (host ? mergeStudioHost(paramsJson, host) : null) ?? paramsJson;
     await c.env.DB.prepare(
       `INSERT INTO generations
-        (id, user_id, oxen_generation_id, provider, mode, model, prompt, status, media_type, params_json, batch_id, project_id, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        (id, user_id, oxen_generation_id, provider, mode, model, prompt, status, media_type, params_json, batch_id, project_id, created_at, updated_at${SOURCE_INSERT_COLUMNS})
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?${SOURCE_INSERT_PLACEHOLDERS})`,
     )
-      .bind(id, user.id, jobId, provider.id, mode, job.model, job.prompt, status, media, rowParams, batchId, projectId, now, now)
+      .bind(
+        id, user.id, jobId, provider.id, mode, job.model, job.prompt, status, media, rowParams, batchId, projectId, now, now,
+        ...sourceInsertValues(origin),
+      )
       .run();
     await stampGenerationProfile(c.env.DB, user.id, id, profileId);
-    await stampGenerationSource(c.env.DB, user.id, [id], origin);
     return rowParams;
   };
 
@@ -3440,6 +3449,10 @@ app.post("/api/generate", async (c) => {
     clientNote = accepted.note;
   }
   const origin = generationOrigin(c.get("apiToken"), clientNote);
+  // Every row is written with its source, so the columns must exist before anything is queued.
+  if (!(await generationSourceSchemaReady(c.env.DB))) {
+    throw new HTTPException(503, { message: SOURCE_SCHEMA_MISSING });
+  }
 
   const providerId = body.provider === undefined || body.provider === null ? "oxen" : acceptProviderId(body.provider);
   if (!providerId) {
@@ -3894,12 +3907,14 @@ app.post("/api/generate", async (c) => {
       projectId,
       now,
       now,
+      // Every output of the request shares one origin, written with the row.
+      ...sourceInsertValues(origin),
     ] as const;
     try {
       await c.env.DB.prepare(
         `INSERT INTO generations
-          (id, user_id, oxen_generation_id, mode, model, prompt, status, media_type, params_json, batch_id, project_id, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          (id, user_id, oxen_generation_id, mode, model, prompt, status, media_type, params_json, batch_id, project_id, created_at, updated_at${SOURCE_INSERT_COLUMNS})
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?${SOURCE_INSERT_PLACEHOLDERS})`,
       )
         .bind(...row)
         .run();
@@ -3907,8 +3922,8 @@ app.post("/api/generate", async (c) => {
       if (!isD1TooBig(err)) throw err;
       await c.env.DB.prepare(
         `INSERT INTO generations
-          (id, user_id, oxen_generation_id, mode, model, prompt, status, media_type, params_json, batch_id, project_id, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          (id, user_id, oxen_generation_id, mode, model, prompt, status, media_type, params_json, batch_id, project_id, created_at, updated_at${SOURCE_INSERT_COLUMNS})
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?${SOURCE_INSERT_PLACEHOLDERS})`,
       )
         .bind(
           id,
@@ -3924,6 +3939,7 @@ app.post("/api/generate", async (c) => {
           projectId,
           now,
           now,
+          ...sourceInsertValues(origin),
         )
         .run();
     }
@@ -3954,13 +3970,6 @@ app.post("/api/generate", async (c) => {
       ...originJson(origin),
     });
   }
-  // Every output of the request shares one origin.
-  await stampGenerationSource(
-    c.env.DB,
-    user.id,
-    saved.map((item) => item.id),
-    origin,
-  );
 
   try {
     await saveStudioSettings(c.env.DB, user.id, {

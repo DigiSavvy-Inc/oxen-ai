@@ -5,6 +5,7 @@ import { SESSION_COOKIE } from "../worker/auth";
 import { createToken } from "../worker/api-tokens";
 import { encryptSecret } from "../worker/crypto";
 import { acceptClientNote } from "../worker/generation-source";
+import { resetGenerationSourceSchemaCheck } from "../worker/generation-source-store";
 import { app } from "../worker/index";
 import { resetModelDetailCache } from "../worker/oxen";
 import type { Env } from "../worker/types";
@@ -24,6 +25,7 @@ const originalFetch = globalThis.fetch;
 afterEach(() => {
   globalThis.fetch = originalFetch;
   resetModelDetailCache();
+  resetGenerationSourceSchemaCheck();
 });
 
 type Row = Record<string, unknown>;
@@ -340,15 +342,42 @@ describe("migration 0036", () => {
     ]);
   });
 
-  it("still generates and lists before it is applied, as web runs", async () => {
-    const { db, env } = await openDb({ beforeSource: true });
-    fakeOxen();
+  it("must be applied first: generate refuses before queueing anything, so no run is stored without its source", async () => {
+    const { raw, db, env } = await openDb({ beforeSource: true });
+    const queued = fakeOxen();
     const { token } = await newToken(db);
-    expect((await generate(env, bearer(token), { client_note: "early" })).res.status).toBe(200);
-    expect((await generate(env, cookie)).res.status).toBe(200);
+    for (const headers of [bearer(token), cookie]) {
+      const { res, body } = await generate(env, headers, { client_note: "early" });
+      expect(res.status).toBe(503);
+      expect(body.error).toMatch(/migration 0036/);
+    }
+    expect(queued).toEqual([]);
+    expect(raw.prepare(`SELECT COUNT(*) AS n FROM generations`).get()).toEqual({ n: 0 });
+  });
+
+  it("lists rows from before it is applied as web runs", async () => {
+    const { raw, env } = await openDb({ beforeSource: true });
+    raw
+      .prepare(
+        `INSERT INTO generations (id, user_id, oxen_generation_id, mode, model, prompt, status, media_type, profile_id, created_at, updated_at)
+         VALUES ('old-1', ?, 'ox-old', 'text-to-image', 'img-model', 'before', 'failed', 'image', ?, 1, 1)`,
+      )
+      .run(USER, PROFILE);
     const listed = await library(env);
-    expect(listed.generations.map((item) => item.source)).toEqual(["web", "web"]);
+    expect(listed.generations.map((item) => item.source)).toEqual(["web"]);
     expect(listed.sourceTokens).toEqual([]);
+  });
+
+  it("is checked until it is applied, then generate writes the source with the row", async () => {
+    const { raw, db, env } = await openDb({ beforeSource: true });
+    fakeOxen();
+    const { token, id } = await newToken(db);
+    expect((await generate(env, bearer(token))).res.status).toBe(503);
+    applyMigrations(raw, migrations().filter((name) => name >= "0036"));
+    expect((await generate(env, bearer(token), { client_note: "after" })).res.status).toBe(200);
+    expect(sourceRows(raw)).toEqual([
+      expect.objectContaining({ source: "api", api_token_id: id, api_token_name: "Claude Code", client_note: "after" }),
+    ]);
   });
 });
 

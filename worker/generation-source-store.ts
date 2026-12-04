@@ -1,35 +1,54 @@
 import type { GenerationOrigin, SourceTokenJson } from "./generation-source";
 
-/** Reads and writes for a generation's origin (#97). Before migration 0036 they do nothing. */
+/**
+ * Reads and writes for a generation's origin (#97). Migration 0036 must be applied before this code
+ * is deployed: generate refuses to queue anything until the columns exist, so no run is stored
+ * without its source. Reads still treat a row without the columns as a web run.
+ */
 
 export function isMissingSourceColumn(err: unknown): boolean {
   const message = err instanceof Error ? err.message : String(err);
   return /no such column/i.test(message);
 }
 
+export const SOURCE_SCHEMA_MISSING =
+  "Studio's database is missing the generation source columns (migration 0036). Nothing was queued.";
+
+let sourceSchemaReady = false;
+
 /**
- * Records an API run's origin on its rows, every output of the request in one statement. Web runs
- * need nothing: the column defaults to 'web'.
+ * Resolves only when the source columns exist. Generate calls it before quoting, queueing, or
+ * inserting, so a missing migration fails the request before anything is sent or paid. Once the
+ * columns are seen, this isolate stops asking.
  */
-export async function stampGenerationSource(
-  db: D1Database,
-  userId: string,
-  ids: readonly string[],
-  origin: GenerationOrigin,
-): Promise<void> {
-  if (origin.source === "web" || ids.length === 0) return;
-  const placeholders = ids.map(() => "?").join(", ");
+export async function generationSourceSchemaReady(db: D1Database): Promise<boolean> {
+  if (sourceSchemaReady) return true;
   try {
-    await db
-      .prepare(
-        `UPDATE generations SET source = 'api', api_token_id = ?, api_token_name = ?, client_note = ?
-         WHERE user_id = ? AND id IN (${placeholders})`,
-      )
-      .bind(origin.tokenId, origin.tokenName, origin.note, userId, ...ids)
-      .run();
+    await db.prepare(`SELECT source, api_token_id, api_token_name, client_note FROM generations LIMIT 0`).bind().first();
   } catch (err) {
-    if (!isMissingSourceColumn(err)) throw err;
+    if (isMissingSourceColumn(err)) return false;
+    throw err;
   }
+  sourceSchemaReady = true;
+  return true;
+}
+
+/** Test hook: forget that the columns were seen. */
+export function resetGenerationSourceSchemaCheck(): void {
+  sourceSchemaReady = false;
+}
+
+/**
+ * The origin's columns for a generations INSERT, so each row is created with its source in the
+ * same statement. There is no later stamp that could fail after a job is queued.
+ */
+export const SOURCE_INSERT_COLUMNS = ", source, api_token_id, api_token_name, client_note";
+export const SOURCE_INSERT_PLACEHOLDERS = ", ?, ?, ?, ?";
+
+export function sourceInsertValues(origin: GenerationOrigin): [string, string | null, string | null, string | null] {
+  return origin.source === "api"
+    ? ["api", origin.tokenId, origin.tokenName, origin.note]
+    : ["web", null, null, null];
 }
 
 /**
