@@ -186,6 +186,8 @@ export type ProviderJob = {
   count: number;
   /** A speech model's voice id. */
   voice?: string;
+  /** The clip's length in seconds, when Studio knows it. Only an edit model's quote reads it. */
+  videoSecs?: number;
 };
 
 /** Per-user provider settings stored with the key (provider_keys.settings_json). */
