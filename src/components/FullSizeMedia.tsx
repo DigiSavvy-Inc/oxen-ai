@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type MouseEvent, type PointerEvent } from "react";
 import { createPortal } from "react-dom";
+import { togglePlayback } from "../lib/enlarged-video";
 import {
   acceptsSwipePointer,
   pointerHitsVideoControls,
@@ -7,7 +8,8 @@ import {
   wheelSwipe,
   type WheelAccum,
 } from "../lib/slide-swipe";
-import { StagedStill, StagedVideo } from "./StagedStill";
+import { EnlargedVideo } from "./EnlargedVideo";
+import { StagedStill } from "./StagedStill";
 
 export function ExpandCorners() {
   return (
@@ -37,6 +39,32 @@ type Gesture = {
 
 function fitMediaKind(value: FitMediaKind | undefined): FitMediaKind {
   return value === "video" ? "video" : "image";
+}
+
+function OpenedVideoFrame({
+  src,
+  poster,
+  autoPlay,
+}: {
+  src: string;
+  poster?: string | null;
+  autoPlay: boolean;
+}) {
+  return (
+    <div
+      className="opened-video-frame"
+      onClick={(event) => {
+        event.stopPropagation();
+        const target = event.target;
+        if (target instanceof Element && target.closest(".video-player-bar")) return;
+        const node = event.currentTarget.querySelector("video");
+        if (!(node instanceof HTMLVideoElement)) return;
+        togglePlayback(node);
+      }}
+    >
+      <EnlargedVideo src={src} thumbUrl={poster} autoPlay={autoPlay} />
+    </div>
+  );
 }
 
 function slideAt(slides: readonly FitSlide[], activeId: string | undefined, delta: number): FitSlide | null {
@@ -98,12 +126,15 @@ export function FullSizeMedia({
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       if (event.key === "Escape") {
+        if (typeof document !== "undefined" && document.fullscreenElement) return;
         event.preventDefault();
         event.stopPropagation();
         onClose();
         return;
       }
       if (!canCycle) return;
+      const keyTarget = event.target;
+      if (keyTarget instanceof Element && keyTarget.closest(".video-player-bar")) return;
       if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
       event.preventDefault();
       event.stopPropagation();
@@ -141,7 +172,7 @@ export function FullSizeMedia({
   function blocksSwipe(event: PointerEvent<HTMLDivElement>): boolean {
     const target = event.target;
     if (!(target instanceof Element)) return false;
-    if (target.closest("button, a, input, textarea, select, audio")) return true;
+    if (target.closest("button, a, input, textarea, select, audio, .video-player-bar")) return true;
     const video = target.closest("video");
     if (!video) return false;
     const rect = video.getBoundingClientRect();
@@ -206,17 +237,11 @@ export function FullSizeMedia({
     const slideKind = fitMediaKind(slide.mediaType);
     if (slideKind === "video") {
       return (
-        <StagedVideo
+        <OpenedVideoFrame
+          key={slide.id}
           src={slide.src}
           poster={poster}
-          label={slide.alt}
-          controls={interactive}
           autoPlay={interactive && autoPlay}
-          playsInline
-          preload="metadata"
-          muted={!interactive}
-          scale
-          onClick={interactive ? (event) => event.stopPropagation() : undefined}
         />
       );
     }
@@ -302,18 +327,7 @@ export function FullSizeMedia({
           </div>
         </div>
       ) : kind === "video" ? (
-        <StagedVideo
-          key={slideKey}
-          src={src}
-          poster={poster}
-          label={alt}
-          controls
-          autoPlay={autoPlay}
-          playsInline
-          preload="metadata"
-          scale
-          onClick={(event) => event.stopPropagation()}
-        />
+        <OpenedVideoFrame key={slideKey} src={src} poster={poster} autoPlay={autoPlay} />
       ) : (
         renderSlide(current, true)
       )}

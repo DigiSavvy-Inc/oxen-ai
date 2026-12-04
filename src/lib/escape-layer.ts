@@ -15,10 +15,18 @@ function openSelect(target: unknown): boolean {
   }
 }
 
+/** True while the browser is showing an element full screen, so Escape leaves that first. */
+export function fullscreenClaimed(screen: { fullscreenElement?: unknown } | null | undefined): boolean {
+  return Boolean(screen && screen.fullscreenElement);
+}
+
 /**
  * True when Escape already belongs to something above the panels: a menu, an editor, or a
- * lightbox that claimed the key, or a select whose list is showing. The panel stays open.
+ * lightbox that claimed the key, a select whose list is showing, or the browser's full screen.
+ * The panel stays open.
  */
 export function escapeTaken(event: EscapeEvent): boolean {
-  return event.defaultPrevented || openSelect(event.target);
+  if (event.defaultPrevented || openSelect(event.target)) return true;
+  if (typeof document !== "undefined" && fullscreenClaimed(document)) return true;
+  return false;
 }

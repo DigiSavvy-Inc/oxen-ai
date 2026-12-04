@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { escapeTaken } from "../src/lib/escape-layer";
+import { escapeTaken, fullscreenClaimed } from "../src/lib/escape-layer";
 import { galleryChordTaken } from "../src/lib/shortcut-layer";
 import { keepDraftIds } from "../src/lib/gallery-draft";
 import { moveItem } from "../src/lib/mentions";
@@ -88,6 +88,13 @@ describe("escape closes the topmost layer first", () => {
     const select = (open: boolean) => ({ tagName: "SELECT", matches: () => open });
     expect(escapeTaken({ defaultPrevented: false, target: select(true) })).toBe(true);
     expect(escapeTaken({ defaultPrevented: false, target: select(false) })).toBe(false);
+  });
+
+  it("leaves the panel open while a player is full screen", () => {
+    expect(fullscreenClaimed(undefined)).toBe(false);
+    expect(fullscreenClaimed(null)).toBe(false);
+    expect(fullscreenClaimed({ fullscreenElement: null })).toBe(false);
+    expect(fullscreenClaimed({ fullscreenElement: {} })).toBe(true);
   });
 
   it("closes the panel for a plain key press, and for a browser without :open", () => {

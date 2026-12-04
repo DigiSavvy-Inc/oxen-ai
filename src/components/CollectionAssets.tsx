@@ -230,7 +230,7 @@ export function CollectionAssets(props: CollectionAssetsProps) {
     setPlaying(null);
     flushSync(() => setFitKey(asset.key));
     if (asset.kind !== "video") return;
-    const video = document.querySelector(".fullsize-backdrop video[controls]");
+    const video = document.querySelector(".fullsize-backdrop video");
     if (video instanceof HTMLVideoElement) void video.play().catch(() => {});
   }
 

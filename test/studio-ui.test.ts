@@ -1076,7 +1076,8 @@ describe("in-gallery version expand", () => {
     expect(sidebar).toContain("poster: item.thumbUrl || item.lastFrameUrl || null");
     expect(media).toContain("<StagedStill");
     expect(media).toContain("thumb={poster}");
-    expect(media).toContain("<StagedVideo");
+    expect(media).toContain("<EnlargedVideo");
+    expect(media).toContain("thumbUrl={poster}");
     expect(canvas).toContain("<StagedStill");
     expect(canvas).toContain("thumb={generation.thumbUrl}");
     expect(css).toMatch(/\.staged-still \.staged-sharp\.is-ready|\.staged-sharp\.is-ready/);

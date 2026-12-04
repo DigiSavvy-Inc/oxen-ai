@@ -1253,6 +1253,7 @@ button.history-expand-preview {
 
 /* The opened clip keeps its shape. A soft copy of the still fills the square behind it.
    The still and the video ignore hits so a click reaches Play on the preview. */
+.opened-video-frame .history-video-stage,
 .history-expand-preview .history-video-stage {
   position: absolute;
   inset: 0;
@@ -1260,6 +1261,7 @@ button.history-expand-preview {
   background: transparent;
 }
 
+.opened-video-frame .history-video-wash,
 .history-expand-preview .history-video-wash {
   position: absolute;
   inset: -40%;
@@ -1274,6 +1276,8 @@ button.history-expand-preview {
   user-select: none;
 }
 
+.opened-video-frame .history-video-picture,
+.opened-video-frame .history-video-stage video.history-video-fit,
 .history-expand-preview .history-video-picture,
 .history-expand-preview .history-video-stage video.history-video-fit {
   position: absolute;
@@ -1289,6 +1293,8 @@ button.history-expand-preview {
   pointer-events: none;
 }
 
+.opened-video-frame .history-video-stage.is-sized .history-video-picture,
+.opened-video-frame .history-video-stage.is-sized video.history-video-fit,
 .history-expand-preview .history-video-stage.is-sized .history-video-picture,
 .history-expand-preview .history-video-stage.is-sized video.history-video-fit {
   inset: auto;
@@ -1301,6 +1307,8 @@ button.history-expand-preview {
   transform: translateY(-50%);
 }
 
+.opened-video-frame .history-video-stage.is-sized.is-tall .history-video-picture,
+.opened-video-frame .history-video-stage.is-sized.is-tall video.history-video-fit,
 .history-expand-preview .history-video-stage.is-sized.is-tall .history-video-picture,
 .history-expand-preview .history-video-stage.is-sized.is-tall video.history-video-fit {
   top: 0;
@@ -1311,13 +1319,142 @@ button.history-expand-preview {
   transform: translateX(-50%);
 }
 
+.opened-video-frame .history-video-stage video.history-video-fit,
 .history-expand-preview .history-video-stage video.history-video-fit {
   z-index: 1;
   opacity: 0;
 }
 
+.opened-video-frame .history-video-stage.is-playing video.history-video-fit,
 .history-expand-preview .history-video-stage.is-playing video.history-video-fit {
   opacity: 1;
+}
+
+/* Wider than the square the library opens in. The clip's shape and the soft still stay. */
+.app-shell:has(.history-video-stage.is-wide) .sidebar {
+  width: min(100vw, calc(var(--slide-width) + 320px));
+}
+
+.history-expand-preview .history-video-stage:fullscreen,
+.opened-video-frame .history-video-stage:fullscreen {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  background: var(--neutral-3);
+}
+
+/* Gallery lightbox. The default frame is the square; Expand wide grows the width. */
+.fullsize-backdrop .opened-video-frame {
+  position: relative;
+  width: min(70vw, 860px);
+  height: min(70vw, 860px, calc(100dvh - 88px));
+  max-width: 100%;
+  margin: auto;
+  overflow: hidden;
+  border-radius: 10px;
+  background: var(--neutral-3);
+  cursor: pointer;
+}
+
+.fullsize-backdrop .opened-video-frame:has(.history-video-stage.is-wide) {
+  width: min(96vw, 1280px);
+}
+
+.fullsize-backdrop .opened-video-frame video,
+.fullsize-backdrop .opened-video-frame img {
+  max-width: none;
+  max-height: none;
+  box-shadow: none;
+}
+
+.video-player-bar {
+  container-type: inline-size;
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 4px 6px 4px 10px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--neutral-10) 42%, transparent);
+  pointer-events: auto;
+  user-select: none;
+}
+
+.video-player-time {
+  display: none;
+  flex: none;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  color: var(--neutral-1);
+}
+
+@container (min-width: 220px) {
+  .video-player-time {
+    display: block;
+  }
+}
+
+.video-player-track {
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.video-player-line {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 3px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--neutral-1) 45%, transparent);
+}
+
+.video-player-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  border-radius: inherit;
+  background: var(--neutral-1);
+}
+
+.video-player-btn {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--neutral-1);
+  cursor: pointer;
+}
+
+.video-player-btn svg {
+  display: block;
+  width: 16px;
+  height: 16px;
+}
+
+.video-player-btn:hover,
+.video-player-btn[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--neutral-1) 18%, transparent);
 }
 
 /* Pinned to the bottom of the library while its group is on screen, so the actions stay in
@@ -1662,11 +1799,13 @@ button.history-expand-preview {
   margin-left: 1px;
 }
 
+.opened-video-frame .history-play,
 .history-expand-preview .history-play {
   width: 52px;
   height: 52px;
 }
 
+.opened-video-frame .history-play svg,
 .history-expand-preview .history-play svg {
   width: 24px;
   height: 24px;

@@ -258,7 +258,7 @@ export function GalleryBrowser(props: Props) {
     setPlaying(null);
     flushSync(() => setFitId(item.id));
     if (item.kind !== "video") return;
-    const video = document.querySelector(".fullsize-backdrop video[controls]");
+    const video = document.querySelector(".fullsize-backdrop video");
     if (video instanceof HTMLVideoElement) void video.play().catch(() => {});
   }
 

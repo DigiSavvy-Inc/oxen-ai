@@ -1063,7 +1063,14 @@ export function Sidebar({
                               }
                               onDragStart={
                                 preview.mediaType === "video" && preview.resultUrl
-                                  ? (event) => rememberHistoryDrag(event, [preview])
+                                  ? (event) => {
+                                      const target = event.target;
+                                      if (target instanceof Element && target.closest(".video-player-bar")) {
+                                        event.preventDefault();
+                                        return;
+                                      }
+                                      rememberHistoryDrag(event, [preview]);
+                                    }
                                   : undefined
                               }
                               onDragEnd={
@@ -1072,6 +1079,8 @@ export function Sidebar({
                               onClick={
                                 preview.mediaType === "video" && preview.resultUrl
                                   ? (event) => {
+                                      const target = event.target;
+                                      if (target instanceof Element && target.closest(".video-player-bar")) return;
                                       historyClick(event, () => {
                                         if (createGalleryOpen) {
                                           onToggleHistory([preview]);
@@ -1087,6 +1096,8 @@ export function Sidebar({
                               onKeyDown={
                                 preview.mediaType === "video" && preview.resultUrl
                                   ? (event: KeyboardEvent<HTMLDivElement>) => {
+                                      const target = event.target;
+                                      if (target instanceof Element && target.closest(".video-player-bar")) return;
                                       if (event.key !== "Enter" && event.key !== " ") return;
                                       event.preventDefault();
                                       event.currentTarget.click();
