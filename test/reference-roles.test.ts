@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  isReferenceBindingLine,
   prependMissingBindings,
   promptTextForCopy,
   referenceBindingText,
@@ -59,6 +60,28 @@ describe("reference bindings", () => {
     expect(text).toBe(
       "@Audio1 and @Audio2 are different voices. Name who speaks on every line. A voice with no face stays off camera.",
     );
+  });
+
+  it("leaves the speaker rules out when the prompt has no spoken lines", () => {
+    // A grappling scene with grunts only must not be told that people speak, or the model invents lines.
+    const clips = [
+      { name: "one.mp3", kind: "audio" as const },
+      { name: "two.mp3", kind: "audio" as const },
+    ];
+    const options = { faceFirst: false, roleKinds: [] as Array<"image" | "video"> };
+    const silent = 'DANIEL: A slim man. He sounds like @Audio1. They grunt. The "Suite" is dim. No added dialogue.';
+    expect(referenceBindingText(clips, { ...options, prompt: silent })).toBe(
+      "@Audio1 and @Audio2 are different voices.",
+    );
+    expect(isReferenceBindingLine("@Audio1 and @Audio2 are different voices.")).toBe(true);
+    const spoken = 'DANIEL (@Audio1): "Let go of my arm."';
+    expect(referenceBindingText(clips, { ...options, prompt: spoken })).toContain("Name who speaks on every line.");
+    expect(referenceBindingText(clips, { ...options, prompt: "SEO: \u201cNot yet.\u201d" })).toContain(
+      "Name who speaks on every line.",
+    );
+    // A line already in the prompt is repeated exactly, so prepending finds it and adds nothing.
+    const full = "@Audio1 and @Audio2 are different voices. Name who speaks on every line. A voice with no face stays off camera.";
+    expect(referenceBindingText(clips, { ...options, prompt: `${full}\n\nThey grunt.` })).toBe(full);
   });
 
   it("does not add a voice line for a single clip", () => {

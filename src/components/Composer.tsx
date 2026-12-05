@@ -528,7 +528,7 @@ export function Composer(props: Props) {
     );
   });
   const bindingText = props.controls?.mentions
-    ? referenceBindingText(props.attachments, { faceFirst, roleKinds: bindingRoleKinds })
+    ? referenceBindingText(props.attachments, { faceFirst, roleKinds: bindingRoleKinds, prompt: props.prompt })
     : "";
   const mentionSource = useMemo(
     () => mentionOrdered(props.attachments, faceFirst),

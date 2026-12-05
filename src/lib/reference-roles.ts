@@ -42,19 +42,34 @@ export function referenceBindingLine(
   }
 }
 
-export function voiceBindingLine(tokens: string[]): string | null {
+/** A line someone says, written in double quotes. A quoted single word is treated as a name or a title. */
+export function promptHasSpokenLines(prompt: string): boolean {
+  return /["\u201c][^"\u201c\u201d\n]*\S\s+\S[^"\u201c\u201d\n]*["\u201d]/.test(prompt);
+}
+
+/**
+ * Two or more clips are told apart. The speaker rules are only added when the prompt has
+ * spoken lines, so a scene with no dialogue is not told that people speak.
+ */
+export function voiceBindingLine(tokens: string[], spoken = true): string | null {
   if (tokens.length < 2) return null;
   const list =
     tokens.length === 2
       ? `${tokens[0]} and ${tokens[1]}`
       : `${tokens.slice(0, -1).join(", ")}, and ${tokens[tokens.length - 1]}`;
-  return `${list} are different voices. Name who speaks on every line. A voice with no face stays off camera.`;
+  const base = `${list} are different voices.`;
+  return spoken ? `${base} Name who speaks on every line. A voice with no face stays off camera.` : base;
 }
 
 /** Lines for the chips the model will actually number, with characters first when that model does. */
 export function referenceBindingText(
   items: MentionItem[],
-  options: { faceFirst: boolean; roleKinds: Array<"image" | "video"> },
+  options: {
+    faceFirst: boolean;
+    roleKinds: Array<"image" | "video">;
+    /** The prompt these lines go with. Without it the voice line keeps its speaker rules. */
+    prompt?: string;
+  },
 ): string {
   const ordered = mentionOrdered(items, options.faceFirst);
   const roleKinds = new Set(options.roleKinds);
@@ -64,10 +79,19 @@ export function referenceBindingText(
     const line = referenceBindingLine(item.kind, normalizeMediaRole(item.role), tokenForItem(ordered, item, 0));
     if (line) lines.push(line);
   }
-  const voices = voiceBindingLine(
-    ordered.filter((item) => item.kind === "audio").map((item) => tokenForItem(ordered, item, 0)),
-  );
-  if (voices) lines.push(voices);
+  const voiceTokens = ordered
+    .filter((item) => item.kind === "audio")
+    .map((item) => tokenForItem(ordered, item, 0));
+  const full = voiceBindingLine(voiceTokens);
+  if (full) {
+    const prompt = options.prompt;
+    // A voice line already written into the prompt is kept as it is, so a run never sends two.
+    const written = prompt?.split("\n").map((line) => line.trim()) ?? [];
+    const short = voiceBindingLine(voiceTokens, false) ?? full;
+    if (prompt === undefined || written.includes(full)) lines.push(full);
+    else if (written.includes(short)) lines.push(short);
+    else lines.push(promptHasSpokenLines(prompt) ? full : short);
+  }
   return lines.join("\n");
 }
 
@@ -92,7 +116,7 @@ export function isReferenceBindingLine(line: string): boolean {
   const tokens = text.match(/@(?:Image|Video|Audio)\d+/g);
   if (!tokens || tokens.length < 2) return false;
   if (!tokens.every((token) => MENTION_TOKEN.test(token))) return false;
-  return voiceBindingLine(tokens) === text;
+  return voiceBindingLine(tokens) === text || voiceBindingLine(tokens, false) === text;
 }
 
 /**

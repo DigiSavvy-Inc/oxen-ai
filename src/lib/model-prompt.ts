@@ -37,6 +37,7 @@ export function deliveryForRun(input: {
   const bindingBlock = referenceBindingText(input.attachments, {
     faceFirst: input.faceFirst,
     roleKinds: explained,
+    prompt: input.prompt,
   });
   const ordered = mentionOrdered(input.attachments, input.faceFirst);
   const notes: string[] = [];
