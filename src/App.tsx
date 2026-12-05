@@ -277,6 +277,18 @@ function isGenerationMode(value: string | null | undefined): value is Generation
 
 const DRAFT_SAVE_DELAY_MS = 800;
 
+const HELPER_LINES_KEY = "ds-studio-helper-lines";
+
+/** On unless this browser switched it off. */
+function initialHelperLines(): boolean {
+  if (typeof window === "undefined") return true;
+  try {
+    return window.localStorage.getItem(HELPER_LINES_KEY) !== "0";
+  } catch {
+    return true;
+  }
+}
+
 function initialLibraryOpen(): boolean {
   if (typeof window === "undefined") return false;
   try {
@@ -3845,6 +3857,14 @@ export default function App() {
     () => (shareName ? shareLooks : appliedLooks(lookIds, looks)),
     [lookIds, looks, shareLooks, shareName],
   );
+  const [helperLinesOn, setHelperLinesOn] = useState(initialHelperLines);
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(HELPER_LINES_KEY, helperLinesOn ? "1" : "0");
+    } catch {
+      /* ignore */
+    }
+  }, [helperLinesOn]);
   const delivery = useMemo(() => {
     const routedKinds = [
       ...(imageRouted ? (["image"] as const) : []),
@@ -3868,13 +3888,15 @@ export default function App() {
         .map((item) => ({ name: item.name, kind: item.kind, role: item.role, number: item.number })),
       routedKinds,
       faceFirst: imageRouted || videoRouted,
+      helperLines: helperLinesOn,
     });
     const notice = namesOn ? namePlanNotice(namePlan) : null;
     const held = heldNote(staged, mentionSplit.held);
     const notes = [...result.notes, ...(notice ? [notice] : []), ...(held ? [held] : [])];
-    return { prompt: result.prompt, notes };
+    return { prompt: result.prompt, notes, helperLines: result.helperLines };
   }, [
     activeLooks,
+    helperLinesOn,
     imageRouted,
     mentionMoves,
     mentionSplit,
@@ -5004,6 +5026,9 @@ export default function App() {
             }
             modelDelivery={delivery.prompt}
             deliveryNotes={delivery.notes}
+            helperLines={delivery.helperLines}
+            helperLinesOn={helperLinesOn}
+            onToggleHelperLines={setHelperLinesOn}
           />
         </div>
       </main>

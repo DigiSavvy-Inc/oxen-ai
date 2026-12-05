@@ -314,6 +314,10 @@ type Props = {
   attachSummary?: { label: string; partial: boolean; onOpen: () => void } | null;
   modelDelivery?: string;
   deliveryNotes?: string[];
+  /** Role and voice lines Studio adds for these files, listed even while switched off. */
+  helperLines?: string[];
+  helperLinesOn?: boolean;
+  onToggleHelperLines?: (on: boolean) => void;
   /** Galleries the profile can mention by @handle. */
   mentionGalleries?: NameCatalogGallery[];
   /** Name mentions that match no gallery or label, by prompt offset. */
@@ -1535,10 +1539,24 @@ export function Composer(props: Props) {
           {props.modelDelivery &&
           (props.modelDelivery !== props.prompt.trim() ||
             (props.deliveryNotes ?? []).length > 0 ||
+            (props.helperLines ?? []).length > 0 ||
             nameOnButton) ? (
             <details className="model-delivery">
               <summary>What the model receives</summary>
               {nameOnButton ? <p className="model-delivery-provider">Sent to {providerName}</p> : null}
+              {(props.helperLines ?? []).length > 0 && props.onToggleHelperLines ? (
+                <label
+                  className="model-delivery-toggle"
+                  title={`Studio adds: ${(props.helperLines ?? []).join(" ")}`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={props.helperLinesOn !== false}
+                    onChange={(event) => props.onToggleHelperLines?.(event.target.checked)}
+                  />
+                  Add Studio's lines about references and voices
+                </label>
+              ) : null}
               {props.modelDelivery !== props.prompt.trim() ? <pre>{props.modelDelivery}</pre> : null}
               {(props.deliveryNotes ?? []).length > 0 ? (
                 <ul>

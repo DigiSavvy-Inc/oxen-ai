@@ -7591,6 +7591,15 @@ select.attach-role {
   color: var(--text-muted);
 }
 
+.model-delivery-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0 0;
+  color: var(--text);
+  cursor: pointer;
+}
+
 .model-delivery pre,
 .model-delivery ul {
   margin: 6px 0 0;

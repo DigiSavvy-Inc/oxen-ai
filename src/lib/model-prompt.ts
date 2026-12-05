@@ -31,7 +31,9 @@ export function deliveryForRun(input: {
   /** Kinds whose roles already map onto the model's own inputs. */
   routedKinds: Array<"image" | "video">;
   faceFirst: boolean;
-}): { prompt: string; notes: string[] } {
+  /** Off: Studio adds none of its own role and voice lines. Lines typed into the prompt still go. */
+  helperLines?: boolean;
+}): { prompt: string; notes: string[]; helperLines: string[] } {
   const routed = new Set(input.routedKinds);
   const explained = (["image", "video"] as const).filter((kind) => !routed.has(kind));
   const bindingBlock = referenceBindingText(input.attachments, {
@@ -48,8 +50,20 @@ export function deliveryForRun(input: {
     const inputName = referenceRoleUsesFace(role) ? "face input" : "reference input";
     notes.push(`${token} ${referenceRoleLabel(role)} goes to the ${inputName}.`);
   }
+  // The lines Studio would add, whether or not they are switched on, so the switch can be offered.
+  const written = new Set(input.prompt.split("\n").map((line) => line.trim()));
+  const helperLines = bindingBlock
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line && !written.has(line));
   return {
-    prompt: composeModelPrompt(input.prompt, input.lookBlock, bindingBlock, input.promptBlock ?? ""),
+    prompt: composeModelPrompt(
+      input.prompt,
+      input.lookBlock,
+      input.helperLines === false ? "" : bindingBlock,
+      input.promptBlock ?? "",
+    ),
     notes,
+    helperLines,
   };
 }

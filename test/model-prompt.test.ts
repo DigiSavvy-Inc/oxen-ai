@@ -55,6 +55,42 @@ describe("model prompt", () => {
   });
 });
 
+describe("Studio's own lines", () => {
+  const run = (helperLines: boolean | undefined, prompt = "They grapple. Grunts only.") =>
+    deliveryForRun({
+      prompt,
+      lookBlock: "Shot on 35mm.",
+      attachments: [
+        { name: "a.mp3", kind: "audio" },
+        { name: "b.mp3", kind: "audio" },
+      ],
+      routedKinds: ["image", "video"],
+      faceFirst: true,
+      helperLines,
+    });
+  const voice =
+    "@Audio1 and @Audio2 are different voices. Name who speaks on every line. A voice with no face stays off camera.";
+
+  it("adds the voice line unless the switch is off, so earlier prompts go out unchanged", () => {
+    expect(run(undefined).prompt).toBe(`Shot on 35mm.\n\n${voice}\n\nThey grapple. Grunts only.`);
+    expect(run(true).prompt).toBe(run(undefined).prompt);
+  });
+
+  it("sends a scene with no dialogue without the speaker rules when switched off", () => {
+    // The look is the user's own text and still goes; only Studio's line is dropped.
+    const off = run(false);
+    expect(off.prompt).toBe("Shot on 35mm.\n\nThey grapple. Grunts only.");
+    // The line is still reported, so the switch stays on screen to turn back on.
+    expect(off.helperLines).toEqual([voice]);
+  });
+
+  it("keeps a line the user wrote into the prompt and offers no switch for it", () => {
+    const off = run(false, `${voice}\n\nThey grapple.`);
+    expect(off.prompt).toContain(voice);
+    expect(off.helperLines).toEqual([]);
+  });
+});
+
 describe("project share expiry", () => {
   it("closes a revoked or expired link and clamps the window", () => {
     expect(shareExpiresAt(1_000, null)).toBeNull();
