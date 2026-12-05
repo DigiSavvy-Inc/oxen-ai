@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type Ref } from "react";
-import { clipTimeLabel, enlargedClipFit, seekVideo, togglePlayerFullscreen } from "../lib/enlarged-video";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent, type Ref } from "react";
+import { clipTimeLabel, enlargedClipFit, seekVideo, togglePlayback, togglePlayerFullscreen } from "../lib/enlarged-video";
 import { downscaleStill, videoImagePoster, videoStillSource } from "../lib/video-still";
 import { useCapturedVideoStill } from "../lib/use-video-still";
 
@@ -52,8 +52,9 @@ function FullIcon() {
 
 /**
  * The opened video. The clip keeps its own shape. A soft, small copy of the
- * same still fills the rest of the frame. Clicks on the picture pass through
- * to play and pause. The track, wide frame, and full screen sit on the clip.
+ * same still fills the rest of the frame. The still and the clip ignore hits.
+ * A clear layer over them takes a tap for play and pause, and the track, wide
+ * frame, and full screen sit above that.
  */
 export function EnlargedVideo({
   src,
@@ -74,6 +75,10 @@ export function EnlargedVideo({
   const nodeRef = useRef<HTMLVideoElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const videoRefProp = useRef(videoRef);
+  const surfaceTouch = useRef(false);
+  const surfaceOrigin = useRef<{ x: number; y: number } | null>(null);
+  const wideTouch = useRef(false);
+  const fullTouch = useRef(false);
   const [playing, setPlaying] = useState(false);
   const [ratio, setRatio] = useState<number | null>(null);
   const [wide, setWide] = useState(false);
@@ -169,6 +174,77 @@ export function EnlargedVideo({
     scrub(event.clientX, event.currentTarget.getBoundingClientRect());
   }
 
+  function onSurfacePointerDown(event: PointerEvent<HTMLDivElement>) {
+    if (event.pointerType === "mouse" || !event.isPrimary) return;
+    surfaceOrigin.current = { x: event.clientX, y: event.clientY };
+  }
+
+  function onSurfacePointerUp(event: PointerEvent<HTMLDivElement>) {
+    if (event.pointerType === "mouse" || !event.isPrimary) return;
+    const origin = surfaceOrigin.current;
+    surfaceOrigin.current = null;
+    if (!origin) return;
+    if (Math.hypot(event.clientX - origin.x, event.clientY - origin.y) > 40) return;
+    if (event.currentTarget.closest("[data-gallery-pick]")) return;
+    const node = nodeRef.current;
+    if (!node) return;
+    surfaceTouch.current = true;
+    togglePlayback(node);
+  }
+
+  function onSurfaceClick(event: MouseEvent<HTMLDivElement>) {
+    if (!surfaceTouch.current) return;
+    surfaceTouch.current = false;
+    stopPlayerEvent(event);
+  }
+
+  function onSurfaceKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    stopPlayerEvent(event);
+    event.currentTarget.click();
+  }
+
+  function onWidePointerUp(event: PointerEvent<HTMLButtonElement>) {
+    if (event.pointerType === "mouse") {
+      wideTouch.current = false;
+      return;
+    }
+    if (!event.isPrimary) return;
+    stopPlayerEvent(event);
+    wideTouch.current = true;
+    setWide((value) => !value);
+  }
+
+  function onWideClick(event: MouseEvent<HTMLButtonElement>) {
+    stopPlayerEvent(event);
+    if (wideTouch.current) {
+      wideTouch.current = false;
+      return;
+    }
+    setWide((value) => !value);
+  }
+
+  function onFullPointerUp(event: PointerEvent<HTMLButtonElement>) {
+    if (event.pointerType === "mouse") {
+      fullTouch.current = false;
+      return;
+    }
+    if (!event.isPrimary) return;
+    stopPlayerEvent(event);
+    fullTouch.current = true;
+    togglePlayerFullscreen(stageRef.current, document);
+  }
+
+  function onFullClick(event: MouseEvent<HTMLButtonElement>) {
+    stopPlayerEvent(event);
+    if (fullTouch.current) {
+      fullTouch.current = false;
+      return;
+    }
+    togglePlayerFullscreen(stageRef.current, document);
+  }
+
   function onTrackKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
     event.preventDefault();
@@ -241,6 +317,16 @@ export function EnlargedVideo({
       />
       {playing ? null : <VideoPlayMark />}
       <div
+        className="history-video-hit"
+        role="button"
+        tabIndex={0}
+        aria-label={playing ? "Pause" : "Play"}
+        onPointerDown={onSurfacePointerDown}
+        onPointerUp={onSurfacePointerUp}
+        onClick={onSurfaceClick}
+        onKeyDown={onSurfaceKeyDown}
+      />
+      <div
         className="video-player-bar"
         onPointerDown={stopPlayerEvent}
         onClick={stopPlayerEvent}
@@ -273,10 +359,8 @@ export function EnlargedVideo({
           className="video-player-btn"
           aria-label="Expand wide"
           aria-pressed={wide}
-          onClick={(event) => {
-            stopPlayerEvent(event);
-            setWide((value) => !value);
-          }}
+          onPointerUp={onWidePointerUp}
+          onClick={onWideClick}
         >
           <WideIcon />
         </button>
@@ -285,10 +369,8 @@ export function EnlargedVideo({
           className="video-player-btn"
           aria-label={full ? "Leave full screen" : "Full screen"}
           aria-pressed={full}
-          onClick={(event) => {
-            stopPlayerEvent(event);
-            togglePlayerFullscreen(stageRef.current, document);
-          }}
+          onPointerUp={onFullPointerUp}
+          onClick={onFullClick}
         >
           <FullIcon />
         </button>

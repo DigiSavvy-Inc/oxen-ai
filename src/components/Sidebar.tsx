@@ -1044,8 +1044,7 @@ export function Sidebar({
                                   ? historyItemsForGallery([preview]).length > 0
                                   : undefined
                               }
-                              role={preview.mediaType === "video" && preview.resultUrl ? "button" : undefined}
-                              tabIndex={preview.mediaType === "video" && preview.resultUrl ? 0 : undefined}
+                              data-gallery-pick={createGalleryOpen ? "true" : undefined}
                               aria-label={
                                 preview.mediaType === "video" && preview.resultUrl
                                   ? createGalleryOpen
@@ -1065,7 +1064,7 @@ export function Sidebar({
                                 preview.mediaType === "video" && preview.resultUrl
                                   ? (event) => {
                                       const target = event.target;
-                                      if (target instanceof Element && target.closest(".video-player-bar")) {
+                                      if (target instanceof Element && target.closest(".video-player-bar, .history-video-hit")) {
                                         event.preventDefault();
                                         return;
                                       }

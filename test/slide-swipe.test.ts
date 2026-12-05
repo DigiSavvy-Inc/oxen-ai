@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   acceptsSwipePointer,
+  claimsSwipe,
   pointerHitsVideoControls,
   pointerSwipe,
   stripOffset,
@@ -55,8 +56,17 @@ describe("slide swipe", () => {
 
   it("leaves the video picture free to swipe and keeps the control strip", () => {
     expect(pointerHitsVideoControls(100, 0, 400)).toBe(false);
+    expect(pointerHitsVideoControls(300, 0, 400)).toBe(false);
+    expect(pointerHitsVideoControls(330, 0, 400)).toBe(true);
     expect(pointerHitsVideoControls(370, 0, 400)).toBe(true);
     expect(pointerHitsVideoControls(20, 0, 0)).toBe(true);
+  });
+
+  it("does not claim a short finger move, so a phone tap stays a tap", () => {
+    expect(claimsSwipe(12, 3)).toBe(false);
+    expect(claimsSwipe(47, 0)).toBe(false);
+    expect(claimsSwipe(80, 10)).toBe(true);
+    expect(claimsSwipe(80, 90)).toBe(false);
   });
 
   it("treats a mouse-wheel line tick as enough to step once it crosses the threshold", () => {

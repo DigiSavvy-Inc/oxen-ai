@@ -69,6 +69,8 @@ describe("enlarged video playback", () => {
     expect(html).not.toContain("controls");
     expect(html).toContain('role="slider"');
     expect(html).toContain('aria-label="Seek"');
+    expect(html).toContain('class="history-video-hit"');
+    expect(html).toContain('aria-label="Play"');
     expect(html).toContain('aria-label="Expand wide"');
     expect(html).toContain('aria-label="Full screen"');
     expect(html).toContain("video-player-time");
@@ -93,6 +95,15 @@ describe("enlarged video playback", () => {
     expect(css).toMatch(/\.app-shell:has\(\.history-video-stage\.is-wide\) \.sidebar\s*\{[^}]*\+ 320px/);
     expect(css).toMatch(/\.opened-video-frame:has\(\.history-video-stage\.is-wide\)\s*\{[^}]*1280px/);
     expect(css).toMatch(/@container \(min-width: 220px\)\s*\{\s*\.video-player-time\s*\{[^}]*display:\s*block/);
+    expect(css).toMatch(/\.history-video-hit\s*\{[^}]*z-index:\s*3/);
+    expect(css).toMatch(/\.video-player-bar\s*\{[^}]*touch-action:\s*none/);
+    expect(css).toMatch(/\.video-player-bar\s*\{[^}]*z-index:\s*4/);
+    expect(css).toMatch(/\.fullsize-backdrop \.opened-video-frame\s*\{[^}]*touch-action:\s*none/);
+    expect(css).toContain("@media (pointer: coarse), (max-width: 860px)");
+    expect(css).toMatch(/\.video-player-btn\s*\{[^}]*width:\s*44px;\s*height:\s*44px/);
+    expect(css).toMatch(/\.video-player-track\s*\{[^}]*height:\s*44px/);
+    expect(sidebar).toContain("data-gallery-pick");
+    expect(sidebar).not.toContain('role={preview.mediaType === "video"');
   });
 
   it("seeks when the track is clicked or dragged", () => {

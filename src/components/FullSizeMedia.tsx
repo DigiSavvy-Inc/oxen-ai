@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { togglePlayback } from "../lib/enlarged-video";
 import {
   acceptsSwipePointer,
+  claimsSwipe,
   pointerHitsVideoControls,
   pointerSwipe,
   wheelSwipe,
@@ -198,14 +199,17 @@ export function FullSizeMedia({
         return;
       }
       start.axis = "x";
-      suppressClick.current = true;
-      setDragging(true);
-      try {
-        event.currentTarget.setPointerCapture(event.pointerId);
-      } catch {
-        // Pointer capture can fail if the pointer already ended. The swipe still
-        // completes when the finger lifts over the lightbox.
-      }
+    }
+    // A finger tap jitters. Taking the pointer here used to steal the click
+    // from play, the track, and the bar. Claim it only once it is a real swipe.
+    if (suppressClick.current || !claimsSwipe(dx, dy)) return;
+    suppressClick.current = true;
+    setDragging(true);
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // Pointer capture can fail if the pointer already ended. The swipe still
+      // completes when the finger lifts over the lightbox.
     }
   }
 

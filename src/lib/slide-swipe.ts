@@ -46,11 +46,21 @@ export function acceptsSwipePointer(pointerType: string): boolean {
   return pointerType === "touch" || pointerType === "pen";
 }
 
-/** Native video controls sit on the bottom edge. A swipe there would fight the scrubber. */
+/** The player bar sits on the bottom edge. A swipe there would fight a tap on it. */
 export function pointerHitsVideoControls(clientY: number, top: number, height: number): boolean {
   if (!(height > 0)) return true;
-  const band = Math.min(48, height * 0.22);
+  const band = Math.min(80, Math.max(48, height * 0.22));
   return clientY > top + height - band;
+}
+
+/**
+ * True when the finger has moved far enough, and mostly sideways, that the
+ * lightbox should take the gesture. A short or mostly vertical move stays a tap.
+ */
+export function claimsSwipe(dx: number, dy: number, threshold = POINTER_THRESHOLD): boolean {
+  if (Math.abs(dx) < threshold) return false;
+  if (Math.abs(dx) < Math.abs(dy) * DOMINANCE) return false;
+  return true;
 }
 
 /**
@@ -60,8 +70,7 @@ export function pointerHitsVideoControls(clientY: number, top: number, height: n
 export function pointerSwipe(start: SwipePoint, end: SwipePoint, threshold = POINTER_THRESHOLD): SwipeStep {
   const dx = end.x - start.x;
   const dy = end.y - start.y;
-  if (Math.abs(dx) < threshold) return 0;
-  if (Math.abs(dx) < Math.abs(dy) * DOMINANCE) return 0;
+  if (!claimsSwipe(dx, dy, threshold)) return 0;
   return dx < 0 ? 1 : -1;
 }
 

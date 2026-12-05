@@ -1355,6 +1355,7 @@ button.history-expand-preview {
   border-radius: 10px;
   background: var(--neutral-3);
   cursor: pointer;
+  touch-action: none;
 }
 
 .fullsize-backdrop .opened-video-frame:has(.history-video-stage.is-wide) {
@@ -1366,6 +1367,25 @@ button.history-expand-preview {
   max-width: none;
   max-height: none;
   box-shadow: none;
+}
+
+/* Above the clip. A phone tap lands here instead of on the still or the video. */
+.history-video-hit {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  touch-action: pan-y;
+  transform: translateZ(0);
+}
+
+.history-video-hit:focus-visible {
+  outline: 2px solid var(--neutral-1);
+  outline-offset: -2px;
 }
 
 .video-player-bar {
@@ -1383,6 +1403,8 @@ button.history-expand-preview {
   border-radius: 999px;
   background: color-mix(in srgb, var(--neutral-10) 42%, transparent);
   pointer-events: auto;
+  touch-action: none;
+  transform: translateZ(0);
   user-select: none;
 }
 
@@ -1455,6 +1477,39 @@ button.history-expand-preview {
 .video-player-btn:hover,
 .video-player-btn[aria-pressed="true"] {
   background: color-mix(in srgb, var(--neutral-1) 18%, transparent);
+}
+
+/* iOS draws a playback control over the clip and takes the tap. */
+.history-video-stage video.history-video-fit::-webkit-media-controls,
+.history-video-stage video.history-video-fit::-webkit-media-controls-panel,
+.history-video-stage video.history-video-fit::-webkit-media-controls-play-button,
+.history-video-stage video.history-video-fit::-webkit-media-controls-start-playback-button,
+.history-video-stage video.history-video-fit::-webkit-media-controls-overlay-play-button {
+  display: none !important;
+  opacity: 0;
+  pointer-events: none;
+  -webkit-appearance: none;
+}
+
+@media (pointer: coarse), (max-width: 860px) {
+  .video-player-bar {
+    min-height: 44px;
+  }
+
+  .video-player-track,
+  .video-player-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .video-player-btn {
+    width: 44px;
+    height: 44px;
+  }
+
+  .video-player-track {
+    height: 44px;
+  }
 }
 
 /* Pinned to the bottom of the library while its group is on screen, so the actions stay in
