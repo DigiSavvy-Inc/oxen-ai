@@ -9,7 +9,8 @@ import { VideoThumbSecondsProvider } from "./components/GalleryThumb";
 import { CreditMeter } from "./components/CreditMeter";
 import { LibraryPeek } from "./components/LibraryPeek";
 import { LoginPage } from "./components/LoginPage";
-import { PhoneNav } from "./components/PhoneNav";
+import { IconRail, type StudioView } from "./components/IconRail";
+import { PhoneTabBar } from "./components/PhoneTabBar";
 import { Loader } from "./components/Loader";
 import { SettingsModal } from "./components/SettingsModal";
 import { Sidebar } from "./components/Sidebar";
@@ -582,7 +583,7 @@ export default function App() {
     setShowSettings(false);
     setPeekId(null);
     setManagingGallery(false);
-    // The phone menu's Galleries entry opens the list, as Library then Galleries does.
+    // Opening on Galleries shows the list, as Library then Galleries does.
     if (pane === "galleries") collectionNav.onList();
     setLibraryPane(pane);
     setLibraryOpen(true);
@@ -4429,11 +4430,103 @@ export default function App() {
   }
 
   const galleryPanelOpen = libraryOpen && libraryPane === "galleries";
+  const studioView: StudioView = showSettings
+    ? "settings"
+    : galleryPanelOpen
+      ? "galleries"
+      : libraryOpen
+        ? "library"
+        : projectsOpen
+          ? "projects"
+          : slotsOpen
+            ? "slots"
+            : "create";
+
+  /** Create does what New did: it closes any open panel and starts new. */
+  function openCreate() {
+    if (libraryOpen) closeLibrary();
+    setProjectsOpen(false);
+    setSlotsOpen(false);
+    setShowSettings(false);
+    setPeekId(null);
+    startNew();
+  }
+
+  function toggleSettings() {
+    const next = !showSettings;
+    setShowSettings(next);
+    if (next) {
+      setLibraryOpen(false);
+      setLibraryPane("history");
+      setProjectsOpen(false);
+      setSlotsOpen(false);
+      setPeekId(null);
+    }
+  }
+
+  const accountMenu = (
+    <AccountMenu
+      userLogin={user.login}
+      avatarUrl={user.avatarUrl}
+      isAdmin={user.isAdmin}
+      hasOxenKey={user.hasOxenKey}
+      onOpenSettings={() => {
+        setLibraryOpen(false);
+        setLibraryPane("history");
+        setProjectsOpen(false);
+        setSlotsOpen(false);
+        setPeekId(null);
+        setShowSettings(true);
+      }}
+      onLogout={() => void logout()}
+      profiles={profiles}
+      activeProfileId={activeProfileId}
+      onActivateProfile={(id) => void onActivateProfile(id)}
+      onCreateProfile={(name) => void onCreateProfile(name)}
+      onRenameProfile={(id, name) => void onRenameProfile(id, name)}
+      onDeleteProfile={(id) => void onDeleteProfile(id)}
+    />
+  );
 
   return (
     <VideoThumbSecondsProvider seconds={settings?.videoThumbSeconds ?? DEFAULT_VIDEO_THUMB_SECONDS}>
     <div className={`app-shell panel-place-${panelPlace}${libraryOpen ? " library-open" : ""}${slotsOpen ? " slots-open" : ""}${peek ? " has-peek" : ""}${galleryTileDrag ? " is-tile-drag" : ""}${galleryPanelOpen && (managingGallery || collectionNav.shown) ? " is-gallery-open" : ""}`}>
       <PanelPlaceProvider place={panelPlace} setPlace={setPanelPlace}>
+      <IconRail
+        logoUrl={branding.logoUrl}
+        logoClassName={brandMarkClass(branding.logoUrl)}
+        siteName={branding.name}
+        current={studioView}
+        libraryOpen={libraryOpen && libraryPane === "history"}
+        projectsOpen={projectsOpen}
+        slotsOpen={slotsOpen}
+        settingsOpen={showSettings}
+        onCreate={openCreate}
+        onLibrary={() => openLibraryPane("history")}
+        onProjects={openProjectsPane}
+        onSlots={openSlotsPane}
+        onGalleries={toggleGalleryPanel}
+        onSettings={toggleSettings}
+        account={accountMenu}
+        profileSwitch={{
+          profiles,
+          activeId: activeProfileId,
+          onActivate: (id) => void onActivateProfile(id),
+          onCreate: (name) => void onCreateProfile(name),
+          onRename: (id, name) => void onRenameProfile(id, name),
+          onDelete: (id) => void onDeleteProfile(id),
+        }}
+      />
+      <PhoneTabBar
+        current={studioView}
+        libraryOpen={libraryOpen}
+        projectsOpen={projectsOpen}
+        slotsOpen={slotsOpen}
+        onCreate={openCreate}
+        onLibrary={() => openLibraryPane("history")}
+        onProjects={openProjectsPane}
+        onSlots={openSlotsPane}
+      />
       <ProjectRail
         open={projectsOpen}
         view={projectView}
@@ -4722,129 +4815,16 @@ export default function App() {
       <main className="main">
         <div className="main-column">
           <div className="main-top">
-            <PhoneNav
-              libraryActive={libraryOpen && libraryPane === "history"}
-              projectsActive={projectsOpen}
-              slotsActive={slotsOpen}
-              galleriesActive={galleryPanelOpen}
-              onOpenLibrary={() => openLibraryPane("history")}
-              onOpenProjects={openProjectsPane}
-              onOpenSlots={openSlotsPane}
-              onOpenGalleries={() => openLibraryPane("galleries")}
-            />
             <div className="nav-brand">
               <img className={brandMarkClass(branding.logoUrl)} src={branding.logoUrl} alt="" />
               <strong>{branding.name}</strong>
             </div>
-            <nav className="main-top-nav" aria-label="Studio">
-              <button
-                type="button"
-                className={`ghost-btn nav-phone-hide${libraryOpen ? " active" : ""}`}
-                aria-expanded={libraryOpen}
-                aria-controls="media-library"
-                aria-keyshortcuts="Meta+Shift+L"
-                title="Library (⌘⇧L)"
-                onClick={() => {
-                  if (libraryOpen) closeLibrary();
-                  else {
-                    setProjectsOpen(false);
-                    setSlotsOpen(false);
-                    setShowSettings(false);
-                    setLibraryPane("history");
-                    setLibraryOpen(true);
-                  }
-                }}
-              >
-                Library
-                <span className="nav-shortcut" aria-hidden>
-                  <kbd>⌘</kbd>
-                  <kbd>⇧</kbd>
-                  <kbd>L</kbd>
-                </span>
-              </button>
-              <button type="button" className="ghost-btn" onClick={startNew}>
-                New
-              </button>
-              <button
-                type="button"
-                className={`ghost-btn nav-phone-hide${projectsOpen ? " active" : ""}`}
-                aria-expanded={projectsOpen}
-                aria-controls="project-slide"
-                onClick={() => {
-                  const next = !projectsOpen;
-                  setProjectsOpen(next);
-                  if (next) {
-                    setLibraryOpen(false);
-                    setLibraryPane("history");
-                    setSlotsOpen(false);
-                    setShowSettings(false);
-                    setPeekId(null);
-                  }
-                }}
-              >
-                Projects
-              </button>
-              <button
-                type="button"
-                className={`ghost-btn nav-phone-hide${slotsOpen ? " active" : ""}`}
-                aria-expanded={slotsOpen}
-                aria-controls="slots-panel"
-                onClick={openSlotsPane}
-              >
-                Slots
-              </button>
-              <button
-                type="button"
-                className={`ghost-btn nav-phone-hide${showSettings ? " active" : ""}`}
-                aria-expanded={showSettings}
-                aria-keyshortcuts="Meta+Shift+Comma"
-                title="Settings (⌘⇧,)"
-                onClick={() => {
-                  const next = !showSettings;
-                  setShowSettings(next);
-                  if (next) {
-                    setLibraryOpen(false);
-                    setLibraryPane("history");
-                    setProjectsOpen(false);
-                    setSlotsOpen(false);
-                    setPeekId(null);
-                  }
-                }}
-              >
-                Settings
-                <span className="nav-shortcut" aria-hidden>
-                  <kbd>⌘</kbd>
-                  <kbd>⇧</kbd>
-                  <kbd>,</kbd>
-                </span>
-              </button>
-            </nav>
             <div className="main-top-right">
               <CreditMeter
                 credits={credits}
                 providerName={activeProvider !== "oxen" ? providerDisplayLabel(activeProvider) : null}
               />
-              <AccountMenu
-                userLogin={user.login}
-                avatarUrl={user.avatarUrl}
-                isAdmin={user.isAdmin}
-                hasOxenKey={user.hasOxenKey}
-                onOpenSettings={() => {
-                  setLibraryOpen(false);
-                  setLibraryPane("history");
-                  setProjectsOpen(false);
-                  setSlotsOpen(false);
-                  setPeekId(null);
-                  setShowSettings(true);
-                }}
-                onLogout={() => void logout()}
-                profiles={profiles}
-                activeProfileId={activeProfileId}
-                onActivateProfile={(id) => void onActivateProfile(id)}
-                onCreateProfile={(name) => void onCreateProfile(name)}
-                onRenameProfile={(id, name) => void onRenameProfile(id, name)}
-                onDeleteProfile={(id) => void onDeleteProfile(id)}
-              />
+              <div className="main-top-account">{accountMenu}</div>
             </div>
           </div>
           {shareName ? (

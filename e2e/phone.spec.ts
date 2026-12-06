@@ -2,8 +2,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { library, makeCollection, makeGallery, makeSlot, slotRow, slotsPanel, uploadTiles } from "./helpers.ts";
 
 async function openFromMenu(page: Page, name: "Library" | "Slots") {
-  await page.getByRole("button", { name: "Open menu" }).click();
-  await page.getByRole("navigation", { name: /^Library, projects/ }).getByRole("button", { name }).click();
+  await page.getByRole("navigation", { name: "Studio" }).getByRole("button", { name }).click();
 }
 
 /** On a phone a panel is the whole screen, not a drawer beside the page. */

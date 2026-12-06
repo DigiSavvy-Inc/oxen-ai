@@ -10,7 +10,8 @@ test("create an API token, see it once, revoke it", async ({ page, playwright })
   const name = `E2E agent ${Date.now()}`;
   await page.getByLabel("Name", { exact: true }).fill(name);
   await page.getByLabel(/Daily cap/).fill("2.5");
-  await page.getByRole("button", { name: "Create", exact: true }).click();
+  // The rail also has a Create button, so look inside the Settings drawer.
+  await page.locator(".settings-modal").getByRole("button", { name: "Create", exact: true }).click();
 
   const reveal = page.getByLabel(`New token: ${name}`);
   await expect(reveal).toHaveValue(/^dss_[A-Za-z0-9_-]{43}$/);
