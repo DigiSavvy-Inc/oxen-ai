@@ -2035,6 +2035,25 @@ export function Composer(props: Props) {
           })}
         </div>
         <div className="composer-toolbar builder-main-settings">
+          {/* Provider stays in view: it changes the model list and the price. */}
+          {providerOptions.length > 1 && props.onProviderChange ? (
+            <ToolbarField label="Provider">
+              <select
+                className="select"
+                aria-label="Provider"
+                value={provider}
+                onChange={(e) => props.onProviderChange?.(e.target.value as ProviderId)}
+              >
+                {providerOptions.map((option) => (
+                  <option key={option.id} value={option.id}>
+                    {option.id === provider && props.providerBalance != null
+                      ? `${providerDisplayLabel(option.id)} ($${props.providerBalance.toFixed(2)})`
+                      : providerDisplayLabel(option.id)}
+                  </option>
+                ))}
+              </select>
+            </ToolbarField>
+          ) : null}
           <ModelMenu
             models={props.models}
             preferred={onOxen ? props.preferred : []}
@@ -2174,24 +2193,6 @@ export function Composer(props: Props) {
             Audio and advanced
           </summary>
           <div className="composer-toolbar">
-          {providerOptions.length > 1 && props.onProviderChange ? (
-            <ToolbarField label="Provider">
-              <select
-                className="select"
-                aria-label="Provider"
-                value={provider}
-                onChange={(e) => props.onProviderChange?.(e.target.value as ProviderId)}
-              >
-                {providerOptions.map((option) => (
-                  <option key={option.id} value={option.id}>
-                    {option.id === provider && props.providerBalance != null
-                      ? `${providerDisplayLabel(option.id)} ($${props.providerBalance.toFixed(2)})`
-                      : providerDisplayLabel(option.id)}
-                  </option>
-                ))}
-              </select>
-            </ToolbarField>
-          ) : null}
           {onOxen ? (
           <ToolbarField label="Favorite">
             <button
