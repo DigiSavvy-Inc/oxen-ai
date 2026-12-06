@@ -108,3 +108,58 @@ test("settings opens", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Settings", level: 2 })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Oxen API key" })).toBeVisible();
 });
+
+// #121: on desktop an open project is a label over one bar, not half the builder with its own view buttons.
+test("on desktop an open project is one full-width bar under a Project label", async ({ page }) => {
+  await page.goto("/");
+  await page.request.post("/api/projects", { data: { name: "Desk bar" } });
+  await page.reload();
+  await page.getByRole("navigation", { name: "Studio" }).getByRole("button", { name: "Projects" }).click();
+  await page.getByText("Desk bar", { exact: true }).first().click();
+  // Opening a project loads it in the background. Acting before its header shows races that load.
+  await expect(page.locator("button.project-new-job:visible").first()).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  const label = page.locator(".project-header-label");
+  await expect(label).toBeVisible();
+  const bar = page.locator(".project-header:not(.is-empty)");
+  const barBox = (await bar.boundingBox())!;
+  expect((await label.boundingBox())!.y, "the label sits above the bar").toBeLessThan(barBox.y);
+  const fieldBox = (await page.locator(".prompt-field:visible").first().boundingBox())!;
+  expect(barBox.width, "the bar is full width").toBeGreaterThanOrEqual(fieldBox.width - 2);
+
+  // One row: name, summary, Slots, New job, and × share a line, in that order.
+  const row = [
+    bar.getByRole("button", { name: "Desk bar" }),
+    bar.locator(".project-header-meta"),
+    bar.getByRole("button", { name: /^Slots/ }),
+    bar.getByRole("button", { name: "New job" }),
+    bar.getByRole("button", { name: "Close project" }),
+  ];
+  let lastX = -1;
+  for (const item of row) {
+    const box = (await item.boundingBox())!;
+    const middle = box.y + box.height / 2;
+    expect(middle, "on the bar's one row").toBeGreaterThan(barBox.y);
+    expect(middle, "on the bar's one row").toBeLessThan(barBox.y + barBox.height);
+    expect(box.x, "in order").toBeGreaterThan(lastX);
+    lastX = box.x;
+  }
+  const meta = (await bar.locator(".project-header-meta").boundingBox())!;
+  expect(meta.height, "the summary is one line").toBeLessThanOrEqual(24);
+  await expect(bar.getByRole("button", { name: /^Slots/ })).toHaveAttribute("title", /^Open slots/);
+
+  // The views are tabs in Projects, so the bar does not repeat them.
+  for (const view of ["References", "Jobs", "Spend", "Brief"]) {
+    await expect(bar.getByRole("button", { name: view, exact: true })).toHaveCount(0);
+  }
+
+  // Save prompt sits under the bar, from its left edge.
+  const save = (await page.getByRole("button", { name: "Save prompt" }).boundingBox())!;
+  expect(save.y).toBeGreaterThanOrEqual(barBox.y + barBox.height);
+  expect(Math.abs(save.x - barBox.x)).toBeLessThanOrEqual(12);
+
+  // The name still opens Projects.
+  await bar.getByRole("button", { name: "Desk bar" }).click();
+  await expect(page.getByRole("complementary", { name: "Projects" })).toBeVisible();
+});

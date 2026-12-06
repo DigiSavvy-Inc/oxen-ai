@@ -61,119 +61,122 @@ export function ProjectHeader(props: Props) {
   const attached = castSummaryLabel(props.selection);
   const overBudget = props.selection.attached.length < refs;
   const slotHandles = props.slotHandles ?? [];
+  const slotsTitle =
+    slotHandles.length > 0 ? `Open slots: ${slotHandles.map((handle) => `@${handle}`).join(" ")}` : "Open slots";
+  const slotsLabel = slotHandles.length > 0 ? `Slots · ${slotHandles.length}` : "Slots";
   return (
-    <header className="project-header" aria-label={`Project ${project.name}`}>
-      <div className="project-header-copy">
-        <strong className="project-header-name">
-          <ProjectSwitch label={project.name} open={props.projectsOpen} onClick={props.onOpenProjects} />
-          <span
-            className={`project-origin is-${props.origin}`}
-            title={
-              props.origin === "draft"
-                ? "The composer is showing the draft from your last visit"
-                : "The composer started from the brief"
-            }
-          >
-            {ORIGIN_LABELS[props.origin]}
-          </span>
-        </strong>
-        <span className="project-header-meta">
-          {refs} {refs === 1 ? "ref" : "refs"} · {galleries} {galleries === 1 ? "gallery" : "galleries"} ·{" "}
-          <button
-            type="button"
-            className={`project-header-attached${overBudget ? " is-partial" : ""}`}
-            title="Open the references to choose which are active"
-            onClick={() => props.onOpen("cast")}
-          >
-            {attached}
-          </button>{" "}
-          ·{" "}
-          <button
-            type="button"
-            className="project-header-attached"
-            title="Open the jobs list"
-            onClick={() => props.onOpen("jobs")}
-          >
-            {lastRunLabel(project)}
-          </button>
-          {props.onOpenSlots ? (
-            // The phone shows one Slots button in the row of views instead of every handle here.
-            <span className="project-header-slots-inline">
-              {" "}
-              ·{" "}
-              <button
-                type="button"
-                className="project-header-attached"
-                title="Open slots"
-                onClick={props.onOpenSlots}
-              >
-                {slotHandles.length > 0
-                  ? `Slots ${slotHandles.map((handle) => `@${handle}`).join(" ")}`
-                  : "Slots"}
-              </button>
+    <>
+      {/* Desktop only: says the builder is tied to a project. */}
+      <span className="builder-label project-header-label" aria-hidden="true">
+        Project
+      </span>
+      <header className="project-header" aria-label={`Project ${project.name}`}>
+        <div className="project-header-copy">
+          <strong className="project-header-name">
+            <ProjectSwitch label={project.name} open={props.projectsOpen} onClick={props.onOpenProjects} />
+            <span
+              className={`project-origin is-${props.origin}`}
+              title={
+                props.origin === "draft"
+                  ? "The composer is showing the draft from your last visit"
+                  : "The composer started from the brief"
+              }
+            >
+              {ORIGIN_LABELS[props.origin]}
             </span>
-          ) : null}
-        </span>
-      </div>
-      <div className="project-header-actions">
-        <button
-          type="button"
-          className="primary-btn project-new-job"
-          disabled={props.busy}
-          title="Start a job from the brief: its prompt, looks, references, and the project model"
-          onClick={props.onNewJob}
-        >
-          New job
-        </button>
-        {/* On a phone these views are one row that scrolls sideways; on desktop the wrapper is invisible. */}
-        <div className="project-header-tools">
-          <button
-            type="button"
-            className={`ghost-btn${props.view === "cast" ? " active" : ""}`}
-            aria-pressed={props.view === "cast"}
-            onClick={() => props.onOpen("cast")}
-          >
-            References
-          </button>
-          <button
-            type="button"
-            className={`ghost-btn${props.view === "jobs" ? " active" : ""}`}
-            aria-pressed={props.view === "jobs"}
-            onClick={() => props.onOpen("jobs")}
-          >
-            Jobs
-          </button>
-          <button
-            type="button"
-            className={`ghost-btn${props.view === "spend" ? " active" : ""}`}
-            aria-pressed={props.view === "spend"}
-            onClick={() => props.onOpen("spend")}
-          >
-            Spend
-          </button>
-          <button
-            type="button"
-            className={`ghost-btn${props.view === "brief" ? " active" : ""}`}
-            aria-pressed={props.view === "brief"}
-            onClick={() => props.onOpen("brief")}
-          >
-            Brief
-          </button>
-          {props.onOpenSlots ? (
+          </strong>
+          <span className="project-header-meta">
+            {refs} {refs === 1 ? "ref" : "refs"} · {galleries} {galleries === 1 ? "gallery" : "galleries"} ·{" "}
             <button
               type="button"
-              className="ghost-btn project-header-slots"
-              title={slotHandles.length > 0 ? `Open slots: ${slotHandles.map((handle) => `@${handle}`).join(" ")}` : "Open slots"}
+              className={`project-header-attached${overBudget ? " is-partial" : ""}`}
+              title="Open the references to choose which are active"
+              onClick={() => props.onOpen("cast")}
+            >
+              {attached}
+            </button>{" "}
+            ·{" "}
+            <button
+              type="button"
+              className="project-header-attached"
+              title="Open the jobs list"
+              onClick={() => props.onOpen("jobs")}
+            >
+              {lastRunLabel(project)}
+            </button>
+          </span>
+          {props.onOpenSlots ? (
+            // Desktop: one Slots button after the summary. The phone has its own in the row of views.
+            <button
+              type="button"
+              className="ghost-btn project-header-bar-slots"
+              title={slotsTitle}
               onClick={props.onOpenSlots}
             >
-              {slotHandles.length > 0 ? `Slots · ${slotHandles.length}` : "Slots"}
+              {slotsLabel}
             </button>
           ) : null}
         </div>
-        <button type="button" className="gallery-close project-header-close" aria-label="Close project" title="Close project" onClick={props.onClose}>
-          ×
-        </button>
-      </div>
-    </header>
+        <div className="project-header-actions">
+          <button
+            type="button"
+            className="primary-btn project-new-job"
+            disabled={props.busy}
+            title="Start a job from the brief: its prompt, looks, references, and the project model"
+            onClick={props.onNewJob}
+          >
+            New job
+          </button>
+          {/* On a phone these views are one row that scrolls sideways; desktop hides them (Projects has them as tabs). */}
+          <div className="project-header-tools">
+            <button
+              type="button"
+              className={`ghost-btn${props.view === "cast" ? " active" : ""}`}
+              aria-pressed={props.view === "cast"}
+              onClick={() => props.onOpen("cast")}
+            >
+              References
+            </button>
+            <button
+              type="button"
+              className={`ghost-btn${props.view === "jobs" ? " active" : ""}`}
+              aria-pressed={props.view === "jobs"}
+              onClick={() => props.onOpen("jobs")}
+            >
+              Jobs
+            </button>
+            <button
+              type="button"
+              className={`ghost-btn${props.view === "spend" ? " active" : ""}`}
+              aria-pressed={props.view === "spend"}
+              onClick={() => props.onOpen("spend")}
+            >
+              Spend
+            </button>
+            <button
+              type="button"
+              className={`ghost-btn${props.view === "brief" ? " active" : ""}`}
+              aria-pressed={props.view === "brief"}
+              onClick={() => props.onOpen("brief")}
+            >
+              Brief
+            </button>
+            {props.onOpenSlots ? (
+              <button
+                type="button"
+                className="ghost-btn project-header-slots"
+                title={slotsTitle}
+                onClick={props.onOpenSlots}
+              >
+                {slotsLabel}
+              </button>
+            ) : null}
+          </div>
+          <button type="button" className="gallery-close project-header-close" aria-label="Close project" title="Close project" onClick={props.onClose}>
+            ×
+          </button>
+        </div>
+      </header>
+    </>
   );
 }
