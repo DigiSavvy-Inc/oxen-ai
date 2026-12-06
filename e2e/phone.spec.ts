@@ -68,6 +68,50 @@ test("on a phone Settings is one row that opens the Shot settings sheet, and Esc
   await expect(page.getByRole("dialog", { name: "Shot settings" })).toBeHidden();
 });
 
+// #112: an open project's card is a few short rows, not half the screen.
+test("on a phone an open project's card is compact and its prompt actions sit under it", async ({ page }) => {
+  await page.goto("/");
+  await page.request.post("/api/projects", { data: { name: "Phone card" } });
+  await page.reload();
+  await page.getByRole("navigation", { name: "Studio" }).getByRole("button", { name: "Projects" }).click();
+  await page.getByText("Phone card", { exact: true }).first().click();
+  // Opening a project loads it in the background. Acting before its header shows races that load.
+  await expect(page.locator("button.project-new-job:visible").first()).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  const card = page.locator(".project-header:not(.is-empty)");
+  const view = page.viewportSize()!;
+  const cardBox = (await card.boundingBox())!;
+  expect(cardBox.width, "the card is full width").toBeGreaterThanOrEqual(view.width - 40);
+
+  // Row 1: the name and ×. Row 2: one summary line.
+  const name = (await card.getByRole("button", { name: "Phone card" }).boundingBox())!;
+  const close = (await card.getByRole("button", { name: "Close project" }).boundingBox())!;
+  expect(Math.abs(close.y - name.y), "× is on the name's row").toBeLessThanOrEqual(2);
+  expect(close.height).toBeGreaterThanOrEqual(44);
+  const meta = (await card.locator(".project-header-meta").boundingBox())!;
+  expect(meta.height, "the summary is one line").toBeLessThanOrEqual(24);
+
+  // The views are one row of finger-sized buttons, with Slots collapsed into one of them.
+  const tops = new Set<number>();
+  for (const label of ["References", "Jobs", "Spend", "Brief"]) {
+    const box = (await card.getByRole("button", { name: label, exact: true }).boundingBox())!;
+    expect(box.height, `${label} is a finger-sized target`).toBeGreaterThanOrEqual(44);
+    tops.add(Math.round(box.y));
+  }
+  expect(tops.size, "the views share one row").toBe(1);
+
+  // Save prompt and New sit under the card, from its left edge.
+  const save = (await page.getByRole("button", { name: "Save prompt" }).boundingBox())!;
+  expect(save.y).toBeGreaterThanOrEqual(cardBox.y + cardBox.height);
+  expect(Math.abs(save.x - cardBox.x)).toBeLessThanOrEqual(12);
+  type Scroller = { scrollWidth: number; clientWidth: number };
+  expect(await page.locator("html").evaluate((node: Scroller) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
+
+  await card.getByRole("button", { name: /^Slots/ }).click();
+  await expect(slotsPanel(page).getByRole("button", { name: "Close slots" })).toBeVisible();
+});
+
 test("on a phone Help sits beside the avatar in the header", async ({ page }) => {
   await page.goto("/");
   const help = page.getByRole("button", { name: "Help" });

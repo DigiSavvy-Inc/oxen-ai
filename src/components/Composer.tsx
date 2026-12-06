@@ -1,5 +1,6 @@
 import {
   Fragment,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -107,6 +108,26 @@ type AttachItem = {
   /** Attached but not mentioned in the prompt, so it stays out of the request. */
   held?: boolean;
 };
+
+/**
+ * Which chip the phone's reference sheet belongs to: the remembered position while the same file
+ * is there, else the file with that name closest to it, else none. One index means one sheet,
+ * even when two files share a name.
+ */
+function resolveRefSheetIndex(
+  items: readonly AttachItem[],
+  sheet: { index: number; kind: AttachItem["kind"]; name: string } | null,
+): number | null {
+  if (!sheet) return null;
+  const at = items[sheet.index];
+  if (at && at.kind === sheet.kind && at.name === sheet.name) return sheet.index;
+  let best: number | null = null;
+  items.forEach((item, index) => {
+    if (item.kind !== sheet.kind || item.name !== sheet.name) return;
+    if (best == null || Math.abs(index - sheet.index) < Math.abs(best - sheet.index)) best = index;
+  });
+  return best;
+}
 
 function frameLabel(frame: "first" | "last"): string {
   return frame === "first" ? "First frame" : "Last frame";
@@ -411,6 +432,19 @@ export function Composer(props: Props) {
   const sheetRef = useRef<HTMLDivElement>(null);
   const summaryRef = useRef<HTMLButtonElement>(null);
   const sheetWasOpen = useRef(false);
+  // The phone's reference sheet (#112): a tapped chip opens its controls. It holds the chip's
+  // position and its file, so two files with one name open one sheet, and Move keeps the sheet on
+  // the moved chip.
+  const [refSheet, setRefSheet] = useState<{ index: number; kind: AttachItem["kind"]; name: string } | null>(
+    null,
+  );
+  const refSheetOpener = useRef<HTMLButtonElement | null>(null);
+  const refSheetIndex = resolveRefSheetIndex(props.attachments, refSheet);
+  const refSheetFor = (index: number) => index === refSheetIndex;
+  // The sheet takes focus when it mounts, including after Move remounts it with its chip.
+  const focusRefSheet = useCallback((node: HTMLDivElement | null) => {
+    if (node && !node.contains(document.activeElement)) node.focus();
+  }, []);
 
   const selectedModel = props.models.find((item) => item.id === props.model);
   const imageMax = attachKindCap(props.controls, props.mode, "image", selectedModel);
@@ -493,6 +527,35 @@ export function Composer(props: Props) {
     else if (sheetWasOpen.current) summaryRef.current?.focus();
     sheetWasOpen.current = sheetOpen;
   }, [sheetOpen]);
+
+  function closeRefSheet() {
+    setRefSheet(null);
+    const opener = refSheetOpener.current;
+    if (opener?.isConnected) opener.focus();
+  }
+  // The sheet moves with its chip: it expects the file at the target, and finds it there or
+  // nearby if the move landed elsewhere.
+  function moveFromSheet(item: AttachItem, from: number, to: number) {
+    setRefSheet({ index: to, kind: item.kind, name: item.name });
+    props.onReorderAttachments(from, to);
+  }
+
+  // While the sheet is open Esc closes only the sheet, wherever focus is. The capture listener runs
+  // before the app's own Esc, which then sees the key as taken and leaves its panels open.
+  const refSheetShown = refSheetIndex != null;
+  useEffect(() => {
+    if (!refSheetShown) return;
+    function onKey(event: KeyboardEvent) {
+      if (event.key !== "Escape" || escapeTaken(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setRefSheet(null);
+      const opener = refSheetOpener.current;
+      if (opener?.isConnected) opener.focus();
+    }
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [refSheetShown]);
 
   const billableDuration = durationControl ? durationToSend(props.duration, durationControl) : undefined;
   const cost = estimateGenerationCost({
@@ -1286,6 +1349,8 @@ export function Composer(props: Props) {
           </div>
         {props.attachments.length > 0 || (props.documents ?? []).length > 0 ? (
           <div className="attach-preview" ref={attachPreviewRef}>
+            {/* One strip that scrolls sideways on a phone; on desktop the wrapper is invisible. */}
+            <div className="attach-strip">
             {mediaSections.map((section) => {
               const indices = section.entries.map((entry) => entry.index);
               const dragPosition =
@@ -1345,6 +1410,170 @@ export function Composer(props: Props) {
                           : frames?.lastFace
                         : false;
                       const referenceRole = normalizeMediaRole(item.role);
+                      const chipLabel = item.frame ? frameLabel(item.frame) : mentionChipLabel(token);
+                      const roleShown = showRole && !item.frame;
+                      const unused = capsKnown && section.unused;
+                      // Frame, face, and role controls: inline on desktop, in the reference sheet on a phone.
+                      const chipControls = (
+                        <>
+                          {frames?.references && item.kind === "image" && item.origin !== "name" ? (
+                            <select
+                              className="attach-role is-plain"
+                              aria-label={`Use ${token} as`}
+                              title="A first or last frame is followed exactly. A reference only guides the look."
+                              value={item.frame ?? "ref"}
+                              onChange={(event) =>
+                                props.onAttachmentFrameChange?.(
+                                  index,
+                                  event.target.value === "first" || event.target.value === "last"
+                                    ? event.target.value
+                                    : "ref",
+                                )
+                              }
+                            >
+                              <option value="ref">Reference</option>
+                              <option value="first">First frame</option>
+                              <option value="last">Last frame</option>
+                            </select>
+                          ) : null}
+                          {item.frame && frameHasFace ? (
+                            <label
+                              className="attach-face"
+                              title="Turn on when this frame shows a real person’s face. The model may block it otherwise."
+                            >
+                              <input
+                                type="checkbox"
+                                checked={Boolean(props.frameFace?.[item.frame])}
+                                onChange={(event) => props.onFrameFaceChange?.(item.frame!, event.target.checked)}
+                              />
+                              Real face
+                            </label>
+                          ) : null}
+                          {roleShown ? (
+                            <select
+                              className={`attach-role${referenceRoleUsesFace(referenceRole) ? "" : " is-plain"}`}
+                              aria-label={`Reference role for ${token}`}
+                              title={referenceRoleTitle(referenceRole)}
+                              value={referenceRole}
+                              onChange={(event) =>
+                                props.onAttachmentRoleChange(index, normalizeMediaRole(event.target.value))
+                              }
+                            >
+                              {REFERENCE_ROLES.map((value) => (
+                                <option key={value} value={value} title={referenceRoleTitle(value)}>
+                                  {referenceRoleLabel(value)}
+                                </option>
+                              ))}
+                            </select>
+                          ) : null}
+                        </>
+                      );
+                      const movable = item.origin !== "name" && indices.length > 1;
+                      const refSheetNode = refSheetFor(index) ? (
+                          <>
+                            <button
+                              type="button"
+                              className="builder-sheet-scrim ref-sheet-scrim"
+                              aria-label={`Close ${chipLabel}`}
+                              tabIndex={-1}
+                              onClick={closeRefSheet}
+                            />
+                            <div
+                              ref={focusRefSheet}
+                              className="ref-sheet"
+                              role="dialog"
+                              aria-modal="true"
+                              aria-labelledby="ref-sheet-title"
+                              tabIndex={-1}
+                              onKeyDown={(event) => {
+                                // Tab stays inside the sheet, so focus cannot reach the page behind it.
+                                if (event.key !== "Tab") return;
+                                const focusable = Array.from(
+                                  event.currentTarget.querySelectorAll<HTMLElement>(
+                                    "button:not(:disabled), select:not(:disabled), input:not(:disabled), audio[controls], video[controls], [tabindex]:not([tabindex='-1'])",
+                                  ),
+                                );
+                                const first = focusable[0];
+                                const last = focusable[focusable.length - 1];
+                                if (!first || !last) {
+                                  event.preventDefault();
+                                  return;
+                                }
+                                const active = document.activeElement;
+                                if (event.shiftKey && (active === first || active === event.currentTarget)) {
+                                  event.preventDefault();
+                                  last.focus();
+                                } else if (!event.shiftKey && active === last) {
+                                  event.preventDefault();
+                                  first.focus();
+                                }
+                              }}
+                            >
+                              <div className="ref-sheet-head">
+                                <h2 id="ref-sheet-title">{chipLabel}</h2>
+                                <button type="button" className="ghost-btn" onClick={closeRefSheet}>
+                                  Close
+                                </button>
+                              </div>
+                              <p className="ref-sheet-name">{item.name}</p>
+                              {item.via ? <p className="ref-sheet-note">From {item.via}</p> : null}
+                              {item.held ? (
+                                <p className="ref-sheet-note">Not sent. Mention {token} in the prompt to send it.</p>
+                              ) : null}
+                              {unused ? <p className="ref-sheet-note">Not used by this model</p> : null}
+                              {item.preview ? (
+                                <div className="ref-sheet-media">
+                                  {item.kind === "image" ? (
+                                    <img src={item.preview} alt={`Preview of ${chipLabel}`} />
+                                  ) : item.kind === "video" ? (
+                                    <video
+                                      src={item.preview}
+                                      controls
+                                      playsInline
+                                      preload="metadata"
+                                      aria-label={`Play ${chipLabel}`}
+                                    />
+                                  ) : (
+                                    <audio src={item.preview} controls preload="metadata" aria-label={`Play ${chipLabel}`} />
+                                  )}
+                                </div>
+                              ) : null}
+                              <div className="ref-sheet-controls">{chipControls}</div>
+                              <div className="ref-sheet-actions">
+                                {movable ? (
+                                  <>
+                                    <button
+                                      type="button"
+                                      className="ghost-btn"
+                                      disabled={position === 0}
+                                      onClick={() => moveFromSheet(item, index, sectionMoveTarget(indices, index, position - 1))}
+                                    >
+                                      Move earlier
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="ghost-btn"
+                                      disabled={position === indices.length - 1}
+                                      onClick={() => moveFromSheet(item, index, sectionMoveTarget(indices, index, position + 2))}
+                                    >
+                                      Move later
+                                    </button>
+                                  </>
+                                ) : null}
+                                <button
+                                  type="button"
+                                  className="ghost-btn"
+                                  onClick={() => {
+                                    props.onClearAttachment(item.kind, kindIndex);
+                                    setRefSheet(null);
+                                  }}
+                                >
+                                  Remove
+                                </button>
+                              </div>
+                            </div>
+                          </>
+                        ) : null;
                       return (
                         <Fragment key={`${item.kind}-${item.name}-${index}`}>
                           {showDropAt(position) ? (
@@ -1356,7 +1585,8 @@ export function Composer(props: Props) {
                             className={`attach-chip${dragIndex === index ? " is-dragging" : ""}${item.held ? " is-held" : ""}${item.frame ? ` is-frame is-frame-${item.frame}` : ""}`}
                             draggable={item.origin !== "name"}
                             onDragStart={(event) => {
-                              if ((event.target as HTMLElement).closest("button, select")) {
+                              // The phone's tap target covers the chip, so a drag may start from it.
+                              if ((event.target as HTMLElement).closest("button:not(.attach-chip-open), select")) {
                                 event.preventDefault();
                                 return;
                               }
@@ -1411,9 +1641,7 @@ export function Composer(props: Props) {
                               ) : null}
                             </div>
                             <span className="attach-chip-copy">
-                              <span className="attach-chip-token">
-                                {item.frame ? frameLabel(item.frame) : mentionChipLabel(token)}
-                              </span>
+                              <span className="attach-chip-token">{chipLabel}</span>
                               {item.via ? (
                                 <span className="attach-chip-via" title={item.via}>
                                   {item.via}
@@ -1434,64 +1662,31 @@ export function Composer(props: Props) {
                                 {item.name}
                               </span>
                             </span>
-                            {frames?.references && item.kind === "image" && item.origin !== "name" ? (
-                              <select
-                                className="attach-role is-plain"
-                                aria-label={`Use ${token} as`}
-                                title="A first or last frame is followed exactly. A reference only guides the look."
-                                value={item.frame ?? "ref"}
-                                onChange={(event) =>
-                                  props.onAttachmentFrameChange?.(
-                                    index,
-                                    event.target.value === "first" || event.target.value === "last"
-                                      ? event.target.value
-                                      : "ref",
-                                  )
-                                }
-                              >
-                                <option value="ref">Reference</option>
-                                <option value="first">First frame</option>
-                                <option value="last">Last frame</option>
-                              </select>
-                            ) : null}
-                            {item.frame && frameHasFace ? (
-                              <label
-                                className="attach-face"
-                                title="Turn on when this frame shows a real person’s face. The model may block it otherwise."
-                              >
-                                <input
-                                  type="checkbox"
-                                  checked={Boolean(props.frameFace?.[item.frame])}
-                                  onChange={(event) => props.onFrameFaceChange?.(item.frame!, event.target.checked)}
-                                />
-                                Real face
-                              </label>
-                            ) : null}
-                            {showRole && !item.frame ? (
-                              <select
-                                className={`attach-role${referenceRoleUsesFace(referenceRole) ? "" : " is-plain"}`}
-                                aria-label={`Reference role for ${token}`}
-                                title={referenceRoleTitle(referenceRole)}
-                                value={referenceRole}
-                                onChange={(event) =>
-                                  props.onAttachmentRoleChange(index, normalizeMediaRole(event.target.value))
-                                }
-                              >
-                                {REFERENCE_ROLES.map((value) => (
-                                  <option key={value} value={value} title={referenceRoleTitle(value)}>
-                                    {referenceRoleLabel(value)}
-                                  </option>
-                                ))}
-                              </select>
+                            {chipControls}
+                            {roleShown ? (
+                              <span className={`attach-role-dot is-${referenceRole}`} aria-hidden />
                             ) : null}
                             <button
-                              className="ghost-btn"
+                              className="ghost-btn attach-chip-remove"
                               type="button"
                               onClick={() => props.onClearAttachment(item.kind, kindIndex)}
                             >
                               Remove
                             </button>
+                            {/* Phone only: the whole chip is one tap target that opens its sheet. */}
+                            <button
+                              type="button"
+                              className="attach-chip-open"
+                              aria-label={`Open ${chipLabel}${roleShown ? ` (${referenceRoleLabel(referenceRole)})` : ""}`}
+                              aria-haspopup="dialog"
+                              aria-expanded={refSheetFor(index)}
+                              onClick={(event) => {
+                                refSheetOpener.current = event.currentTarget;
+                                setRefSheet({ index, kind: item.kind, name: item.name });
+                              }}
+                            />
                           </div>
+                          {refSheetNode}
                         </Fragment>
                       );
                     })}
@@ -1534,6 +1729,7 @@ export function Composer(props: Props) {
                 </div>
               </section>
             ) : null}
+            </div>
             {bindingText || (framesOnly && imageCount > 0) || props.attachSummary ? (
               <div className="attach-actions">
                 {bindingText ? (

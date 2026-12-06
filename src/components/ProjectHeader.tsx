@@ -60,6 +60,7 @@ export function ProjectHeader(props: Props) {
   const galleries = props.galleryCount;
   const attached = castSummaryLabel(props.selection);
   const overBudget = props.selection.attached.length < refs;
+  const slotHandles = props.slotHandles ?? [];
   return (
     <header className="project-header" aria-label={`Project ${project.name}`}>
       <div className="project-header-copy">
@@ -96,7 +97,8 @@ export function ProjectHeader(props: Props) {
             {lastRunLabel(project)}
           </button>
           {props.onOpenSlots ? (
-            <>
+            // The phone shows one Slots button in the row of views instead of every handle here.
+            <span className="project-header-slots-inline">
               {" "}
               ·{" "}
               <button
@@ -105,11 +107,11 @@ export function ProjectHeader(props: Props) {
                 title="Open slots"
                 onClick={props.onOpenSlots}
               >
-                {props.slotHandles && props.slotHandles.length > 0
-                  ? `Slots ${props.slotHandles.map((handle) => `@${handle}`).join(" ")}`
+                {slotHandles.length > 0
+                  ? `Slots ${slotHandles.map((handle) => `@${handle}`).join(" ")}`
                   : "Slots"}
               </button>
-            </>
+            </span>
           ) : null}
         </span>
       </div>
@@ -123,39 +125,52 @@ export function ProjectHeader(props: Props) {
         >
           New job
         </button>
-        <button
-          type="button"
-          className={`ghost-btn${props.view === "cast" ? " active" : ""}`}
-          aria-pressed={props.view === "cast"}
-          onClick={() => props.onOpen("cast")}
-        >
-          References
-        </button>
-        <button
-          type="button"
-          className={`ghost-btn${props.view === "jobs" ? " active" : ""}`}
-          aria-pressed={props.view === "jobs"}
-          onClick={() => props.onOpen("jobs")}
-        >
-          Jobs
-        </button>
-        <button
-          type="button"
-          className={`ghost-btn${props.view === "spend" ? " active" : ""}`}
-          aria-pressed={props.view === "spend"}
-          onClick={() => props.onOpen("spend")}
-        >
-          Spend
-        </button>
-        <button
-          type="button"
-          className={`ghost-btn${props.view === "brief" ? " active" : ""}`}
-          aria-pressed={props.view === "brief"}
-          onClick={() => props.onOpen("brief")}
-        >
-          Brief
-        </button>
-        <button type="button" className="gallery-close" aria-label="Close project" title="Close project" onClick={props.onClose}>
+        {/* On a phone these views are one row that scrolls sideways; on desktop the wrapper is invisible. */}
+        <div className="project-header-tools">
+          <button
+            type="button"
+            className={`ghost-btn${props.view === "cast" ? " active" : ""}`}
+            aria-pressed={props.view === "cast"}
+            onClick={() => props.onOpen("cast")}
+          >
+            References
+          </button>
+          <button
+            type="button"
+            className={`ghost-btn${props.view === "jobs" ? " active" : ""}`}
+            aria-pressed={props.view === "jobs"}
+            onClick={() => props.onOpen("jobs")}
+          >
+            Jobs
+          </button>
+          <button
+            type="button"
+            className={`ghost-btn${props.view === "spend" ? " active" : ""}`}
+            aria-pressed={props.view === "spend"}
+            onClick={() => props.onOpen("spend")}
+          >
+            Spend
+          </button>
+          <button
+            type="button"
+            className={`ghost-btn${props.view === "brief" ? " active" : ""}`}
+            aria-pressed={props.view === "brief"}
+            onClick={() => props.onOpen("brief")}
+          >
+            Brief
+          </button>
+          {props.onOpenSlots ? (
+            <button
+              type="button"
+              className="ghost-btn project-header-slots"
+              title={slotHandles.length > 0 ? `Open slots: ${slotHandles.map((handle) => `@${handle}`).join(" ")}` : "Open slots"}
+              onClick={props.onOpenSlots}
+            >
+              {slotHandles.length > 0 ? `Slots · ${slotHandles.length}` : "Slots"}
+            </button>
+          ) : null}
+        </div>
+        <button type="button" className="gallery-close project-header-close" aria-label="Close project" title="Close project" onClick={props.onClose}>
           ×
         </button>
       </div>

@@ -4025,19 +4025,23 @@ button.history-expand-preview {
   display: block;
 }
 
-.gallery-role-chip.is-character {
+.gallery-role-chip.is-character,
+.attach-role-dot.is-character {
   background: #321b46;
 }
 
-.gallery-role-chip.is-background {
+.gallery-role-chip.is-background,
+.attach-role-dot.is-background {
   background: #2f6284;
 }
 
-.gallery-role-chip.is-object {
+.gallery-role-chip.is-object,
+.attach-role-dot.is-object {
   background: #9a5528;
 }
 
-.gallery-role-chip.is-style {
+.gallery-role-chip.is-style,
+.attach-role-dot.is-style {
   background: #5c3d86;
 }
 
@@ -10085,6 +10089,329 @@ select.attach-role {
   .builder-settings.is-sheet-open .builder-advanced > summary {
     display: flex;
     align-items: center;
+  }
+}
+
+/* #112: on a phone the project card is compact and the references are one strip of chips.
+   Desktop keeps its layout, so the new wrappers are invisible there and the phone-only
+   controls are hidden. */
+.project-header-tools,
+.attach-strip {
+  display: contents;
+}
+
+.project-header-slots,
+.attach-chip-open,
+.attach-role-dot,
+.ref-sheet {
+  display: none;
+}
+
+@media (max-width: 860px) {
+  /* Save prompt, Load prompt, and New get their own row under an open project's card. */
+  .builder-head:has(> .project-header:not(.is-empty)) {
+    flex-wrap: wrap;
+  }
+
+  .builder-head:has(> .project-header:not(.is-empty)) .builder-head-actions {
+    margin-left: 0;
+  }
+
+  .builder-head:has(> .project-header:not(.is-empty)) .builder-saved .saved-prompts-menu {
+    left: 0;
+    right: auto;
+  }
+
+  /* Row 1: name, badge, and ×. Row 2: the summary. Row 3: New job and the views. */
+  .builder-head > .project-header:not(.is-empty) {
+    flex: 1 1 100%;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      "copy copy close"
+      "new tools tools";
+    align-items: center;
+    gap: var(--space-xxs) var(--space-xs);
+    padding: var(--space-xxs) var(--space-xs) var(--space-xs) var(--space-s);
+  }
+
+  .project-header:not(.is-empty) .project-header-copy {
+    grid-area: copy;
+  }
+
+  .project-header:not(.is-empty) .project-header-actions {
+    display: contents;
+  }
+
+  .project-header:not(.is-empty) .project-header-name {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+  }
+
+  .project-header:not(.is-empty) .project-header-switch {
+    flex: 0 1 auto;
+    min-width: 0;
+    min-height: 44px;
+  }
+
+  .project-header:not(.is-empty) .project-origin {
+    flex: none;
+  }
+
+  .project-header:not(.is-empty) .project-header-meta {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .project-header-slots-inline {
+    display: none;
+  }
+
+  .project-header:not(.is-empty) .project-header-close {
+    grid-area: close;
+    align-self: start;
+    width: 44px;
+    height: 44px;
+    font-size: var(--size-m);
+  }
+
+  .project-header:not(.is-empty) .project-new-job {
+    grid-area: new;
+    width: auto;
+    min-height: 44px;
+  }
+
+  .project-header-tools {
+    grid-area: tools;
+    display: flex;
+    gap: var(--space-xxs);
+    min-width: 0;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+
+  .project-header-tools > .ghost-btn {
+    flex: none;
+    min-height: 44px;
+    padding: 0 var(--space-s);
+    font-size: var(--size-xs);
+    white-space: nowrap;
+  }
+
+  .project-header-tools > .ghost-btn:focus-visible,
+  .project-header-close:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+
+  .project-header-slots {
+    display: inline-flex;
+    align-items: center;
+  }
+
+  /* References: one strip of chips. The strip scrolls sideways; the page does not. */
+  .attach-preview {
+    max-height: none;
+    overflow: visible;
+  }
+
+  .attach-strip {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-xxs);
+    min-width: 0;
+    /* Room on every side for the tap target's outer pixel and its focus ring. */
+    padding: var(--space-xxs);
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    scrollbar-width: thin;
+  }
+
+  /* Sections and their grids add no boxes here, so every chip sits in the one strip. A chip's
+     kind shows in its number (Image 1, Video 1), and each section still names itself to a reader. */
+  .attach-strip > .attach-section,
+  .attach-preview .attach-section-grid {
+    display: contents;
+  }
+
+  .attach-strip .attach-section-head {
+    display: none;
+  }
+
+  .attach-section-grid > .attach-chip {
+    position: relative;
+    flex: none;
+    flex-wrap: nowrap;
+    min-height: 44px;
+    padding: 3px var(--space-xs) 3px 3px;
+    gap: var(--space-xxs);
+  }
+
+  .attach-section-grid .attach-chip-copy {
+    flex: none;
+  }
+
+  .attach-chip .attach-grip,
+  .attach-chip .attach-zoom,
+  .attach-chip .attach-chip-via,
+  .attach-chip .attach-chip-name,
+  .attach-chip .attach-name-tip,
+  .attach-chip .attach-audio-tip,
+  .attach-chip > .attach-role,
+  .attach-chip > .attach-face,
+  .attach-chip > .attach-chip-remove {
+    display: none;
+  }
+
+  .attach-section.is-kind-document .attach-chip > .ghost-btn {
+    min-height: 44px;
+  }
+
+  .attach-role-dot {
+    display: block;
+    flex: none;
+    width: 10px;
+    height: 10px;
+    border-radius: var(--radius-full);
+    box-shadow: 0 0 0 1.5px var(--neutral-1);
+  }
+
+  /* The whole chip is one tap target over its thumb, number, and dot. */
+  /* Over the border too, so the target is the chip's full 44px. */
+  .attach-chip-open {
+    display: block;
+    position: absolute;
+    inset: -1px;
+    z-index: 9;
+    width: 100%;
+    padding: 0;
+    border: 0;
+    border-radius: inherit;
+    background: transparent;
+    cursor: pointer;
+  }
+
+  .attach-chip-open:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  /* The chip's sheet: above the scrim and the tab bar, like Shot settings. */
+  .composer:has(.ref-sheet) {
+    z-index: 54;
+    backdrop-filter: none;
+  }
+
+  .ref-sheet {
+    position: fixed;
+    z-index: 2;
+    left: 0;
+    right: 0;
+    bottom: var(--tab-bar-space);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-xs);
+    max-height: calc(100dvh - var(--tab-bar-space) - var(--space-xl));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 0 var(--space-m) var(--space-m);
+    border-top: 1px solid var(--border);
+    border-radius: var(--radius-l) var(--radius-l) 0 0;
+    background: var(--neutral-1);
+    box-shadow: var(--shadow-l);
+    color: var(--text);
+    font-size: var(--size-s);
+    line-height: var(--line-s);
+    cursor: default;
+  }
+
+  .ref-sheet:focus {
+    outline: none;
+  }
+
+  .ref-sheet-head {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-xs);
+    padding: var(--space-s) 0 var(--space-xxs);
+    background: var(--neutral-1);
+  }
+
+  .ref-sheet-head h2 {
+    margin: 0;
+    font-size: var(--size-m);
+    line-height: var(--line-m);
+    font-weight: var(--weight-ui-heavy);
+  }
+
+  .ref-sheet-name,
+  .ref-sheet-note {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .ref-sheet-note {
+    color: var(--text-muted);
+    font-size: var(--size-xs);
+    line-height: var(--line-xs);
+  }
+
+  .ref-sheet-media img,
+  .ref-sheet-media video {
+    display: block;
+    max-width: 100%;
+    max-height: 30dvh;
+    border-radius: var(--radius-s);
+    background: var(--neutral-2);
+    object-fit: contain;
+  }
+
+  .ref-sheet-media audio {
+    display: block;
+    width: 100%;
+  }
+
+  .ref-sheet-controls,
+  .ref-sheet-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-xs);
+  }
+
+  .ref-sheet-controls:empty {
+    display: none;
+  }
+
+  .ref-sheet .ghost-btn,
+  .ref-sheet .attach-role,
+  .ref-sheet .attach-face {
+    min-height: 44px;
+  }
+
+  .ref-sheet select.attach-role {
+    max-width: none;
+    padding: 0 var(--space-s);
+    font-size: var(--size-s);
+  }
+
+  .ref-sheet .attach-face {
+    font-size: var(--size-s);
+  }
+
+  .ref-sheet .ghost-btn:focus-visible,
+  .ref-sheet .attach-role:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
   }
 }
 
