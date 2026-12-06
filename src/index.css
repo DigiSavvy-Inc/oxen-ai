@@ -118,7 +118,8 @@
   --font: var(--font-ui);
   --mono: var(--font-data);
   --shadow: var(--shadow-m);
-  --app-max: 1440px;
+  /* The shell fills the screen: no side gutters on wide screens (Alex, 2026-12-06). */
+  --app-max: 100vw;
   --panel-width: min(720px, 52vw);
   --app-gutter: max(0px, calc((100vw - var(--app-max)) / 2));
   /* The desktop icon rail; a phone has none. Left-docked panels start right of it. */

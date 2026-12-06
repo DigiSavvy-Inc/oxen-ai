@@ -1502,9 +1502,10 @@ describe("thumbnail frames", () => {
 });
 
 describe("app column", () => {
-  it("caps the shell and docks the library, peek, and projects on the left at the same width", () => {
+  it("fills the screen and docks the library, peek, and projects on the left at the same width", () => {
     const css = readFileSync(new URL("../src/index.css", import.meta.url), "utf8");
-    expect(css).toContain("--app-max: 1440px");
+    // No side gutters: the shell is as wide as the screen, so the gutter works out to 0.
+    expect(css).toContain("--app-max: 100vw");
     expect(css).toContain("--app-gutter:");
     expect(css).toContain("--panel-width: min(720px, 52vw)");
     // Left-docked panels and the scrim start right of the desktop rail; a phone has no rail.
