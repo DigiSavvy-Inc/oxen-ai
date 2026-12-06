@@ -4893,30 +4893,46 @@ export default function App() {
               />
             ) : null}
           </div>
-          {activeProject && !shareName ? (
-            <ProjectHeader
-              project={activeProject}
-              selection={castSelection}
-              galleryCount={castEntries.filter((entry) => entry.type === "gallery").length}
-              view={projectsOpen ? projectView : null}
-              origin={composerOrigin}
-              busy={busy || projectBusy}
-              onNewJob={startNewJob}
-              onOpen={(view) => {
-                setProjectView(view);
-                setLibraryOpen(false);
-                setLibraryPane("history");
-                setShowSettings(false);
-                setPeekId(null);
-                setSlotsOpen(false);
-                setProjectsOpen(true);
-              }}
-              slotHandles={slots.filter((slot) => slot.projectId === activeProject.id).map((slot) => slot.handle)}
-              onOpenSlots={openSlotsPane}
-              onClose={closeProject}
-            />
-          ) : null}
           <Composer
+            projectSwitcher={
+              shareName ? null : (
+                <ProjectHeader
+                  project={activeProject}
+                  selection={castSelection}
+                  galleryCount={castEntries.filter((entry) => entry.type === "gallery").length}
+                  view={projectsOpen ? projectView : null}
+                  origin={composerOrigin}
+                  busy={busy || projectBusy}
+                  onNewJob={startNewJob}
+                  onOpen={(view) => {
+                    setProjectView(view);
+                    setLibraryOpen(false);
+                    setLibraryPane("history");
+                    setShowSettings(false);
+                    setPeekId(null);
+                    setSlotsOpen(false);
+                    setProjectsOpen(true);
+                  }}
+                  slotHandles={
+                    activeProject
+                      ? slots.filter((slot) => slot.projectId === activeProject.id).map((slot) => slot.handle)
+                      : []
+                  }
+                  onOpenSlots={openSlotsPane}
+                  onClose={closeProject}
+                  onOpenProjects={openProjectsPane}
+                  projectsOpen={projectsOpen}
+                />
+              )
+            }
+            onStartNew={startNew}
+            creditMeter={
+              <CreditMeter
+                credits={credits}
+                providerName={activeProvider !== "oxen" ? providerDisplayLabel(activeProvider) : null}
+              />
+            }
+            advancedBlock={Boolean(voiceBlock)}
             mode={mode}
             onModeChange={handleModeChange}
             models={menuModels}

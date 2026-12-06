@@ -25,6 +25,7 @@ import {
   siblingAfterRemoval,
 } from "../src/lib/batches";
 import { galleryExpandTransition, versionsBesidePreview } from "../src/lib/gallery-expand";
+import { advancedOpenAfterToggle } from "../src/lib/builder";
 import {
   ALL_MODES,
   MODE_LABELS,
@@ -1506,7 +1507,17 @@ describe("app column", () => {
     // Left-docked panels and the scrim start right of the desktop rail; a phone has no rail.
     expect(css).toContain("--rail-width: 76px");
     expect(css).toMatch(/@media \(max-width: 860px\) \{\s*:root \{[^}]*--rail-width:\s*0px/);
-    expect(css).toContain("--panel-left: calc(var(--app-gutter) + var(--rail-width))");
+    // Panels open from the desktop builder's right edge; a phone has no builder panel.
+    expect(css).toContain("--panel-left: calc(var(--app-gutter) + var(--rail-width) + var(--builder-width))");
+    expect(css).toMatch(/@media \(max-width: 860px\) \{\s*:root \{[^}]*--builder-width:\s*0px/);
+    // The builder is a 400px basis that grows to 460px; the desktop grid and the panel offset
+    // read the same value, so panels open exactly at its right edge.
+    expect(css).toContain("--builder-width: clamp(400px, 40vw, 460px)");
+    expect(css).toMatch(
+      /@media \(min-width: 861px\) \{[\s\S]*?\.main-column\s*\{\s*grid-template-columns:\s*var\(--builder-width\) minmax\(0, 1fr\)/,
+    );
+    expect(css).toMatch(/\.sidebar\s*\{[^}]*inset:[^;]*var\(--panel-left\)/);
+    expect(css).toMatch(/\.project-slide\s*\{[^}]*inset:[^;]*var\(--panel-left\)/);
     expect(css).toContain("--slide-width: min(100vw, calc(var(--panel-left) + var(--panel-width)))");
     expect(css).toContain("--slide-panel: calc(var(--slide-width) - var(--panel-left))");
     expect(css).toMatch(/\.app-shell\s*\{[^}]*max-width:\s*var\(--app-max\)/);
@@ -1581,8 +1592,11 @@ describe("account profile switch", () => {
     expect(css).toMatch(/\.icon-rail,\s*\n\.phone-tab-bar\s*\{[^}]*display:\s*none/);
     expect(css).toMatch(/\.phone-tab-bar\s*\{[^}]*position:\s*fixed;[^}]*bottom:\s*0/);
     expect(css).toMatch(/\.phone-tab\s*\{[^}]*min-height:\s*calc\(var\(--tab-bar-height\) - var\(--space-xs\)\)/);
-    // The tab bar never covers the prompt, a panel, or a notice.
-    expect(css).toMatch(/\.composer\s*\{\s*padding-bottom:\s*calc\(var\(--tab-bar-space\)/);
+    // The tab bar never covers the prompt or Generate: the phone scroll container ends above it,
+    // and scrolling a control into view stops above it too.
+    expect(css).toMatch(
+      /\.phone-tab-bar\s*\{[\s\S]*?\.main\s*\{\s*padding-bottom:\s*var\(--tab-bar-space\);\s*scroll-padding-bottom:\s*calc\(var\(--tab-bar-space\)/,
+    );
     // Settings is a drawer like the panels; any other modal covers the tab bar instead.
     expect(css).toMatch(/\.sidebar,\s*\n\s*\.project-slide,\s*\n\s*\.modal-backdrop\.is-drawer\s*\{\s*bottom:\s*var\(--tab-bar-space\)/);
     expect(css).toMatch(/\.modal-backdrop:not\(\.is-drawer\)\s*\{\s*z-index:\s*54/);
@@ -1965,7 +1979,7 @@ describe("saved prompt controls", () => {
     const empty = renderToStaticMarkup(createElement(Composer, { ...promptProps, savedPrompts: [] }));
     expect(empty).toContain("Save prompt");
     expect(empty).not.toContain("Load prompt");
-    expect(empty).not.toContain("Saved");
+    expect(empty).not.toContain(">Saved<");
 
     const filled = renderToStaticMarkup(
       createElement(Composer, {
@@ -1976,6 +1990,56 @@ describe("saved prompt controls", () => {
     expect(filled).toContain("Load prompt");
     expect(filled).toContain("Save prompt");
     expect(filled).not.toContain(">Saved<");
+  });
+
+  it("builds top to bottom: header, References, prompt, Settings, then Generate in the footer", () => {
+    const html = renderToStaticMarkup(createElement(Composer, { ...promptProps, onStartNew: () => undefined }));
+    const header = html.indexOf('aria-label="Saved prompts"');
+    const refs = html.indexOf('id="builder-refs-label"');
+    const prompt = html.indexOf('class="prompt-drop"');
+    const settings = html.indexOf('id="builder-settings-label"');
+    const advanced = html.indexOf("<summary>Audio and advanced</summary>");
+    const foot = html.indexOf('class="builder-foot"');
+    expect(header).toBeGreaterThan(0);
+    expect(html).toMatch(/class="ghost-btn builder-new"[^>]*>New</);
+    expect(refs).toBeGreaterThan(header);
+    expect(prompt).toBeGreaterThan(refs);
+    expect(settings).toBeGreaterThan(prompt);
+    // The model and Outputs stay in view; the rest waits in Audio and advanced, closed by default.
+    expect(html.indexOf('aria-label="Model"')).toBeGreaterThan(settings);
+    expect(html.indexOf(">Outputs<")).toBeGreaterThan(settings);
+    expect(html.indexOf(">Outputs<")).toBeLessThan(advanced);
+    expect(html.indexOf(">Seed<")).toBeGreaterThan(advanced);
+    expect(html).toContain('<details class="builder-advanced">');
+    expect(foot).toBeGreaterThan(advanced);
+    expect(html.indexOf("Generate, Command Enter")).toBeGreaterThan(foot);
+  });
+
+  it("keeps Audio and advanced open while a control in it blocks Generate", () => {
+    // Blocked: rendered open, and a user's close is turned back, so the reason stays in view.
+    const blocked = renderToStaticMarkup(createElement(Composer, { ...promptProps, advancedBlock: true }));
+    expect(blocked).toContain('<details class="builder-advanced" open="">');
+    expect(advancedOpenAfterToggle(false, true)).toBe(true);
+    // Once the block clears, the user can close it again, and open it when they like.
+    expect(advancedOpenAfterToggle(false, false)).toBe(false);
+    expect(advancedOpenAfterToggle(true, false)).toBe(true);
+    const composer = readFileSync(new URL("../src/components/Composer.tsx", import.meta.url), "utf8");
+    expect(composer).toContain("open={advancedOpen || Boolean(props.advancedBlock)}");
+    expect(composer).toMatch(/onToggle=\{[\s\S]*?advancedOpenAfterToggle\(details\.open, Boolean\(props\.advancedBlock\)\)/);
+  });
+
+  it("keeps the builder header on one row: the project switcher left, Saved prompts and New right", () => {
+    const css = readFileSync(new URL("../src/index.css", import.meta.url), "utf8");
+    expect(css).toMatch(/\.builder-head\s*\{[^}]*display:\s*flex;[^}]*flex-wrap:\s*nowrap/);
+    expect(css).toMatch(/\.builder-head > \.project-header\s*\{[^}]*flex:\s*1 1 auto;[^}]*min-width:\s*0/);
+    expect(css).toMatch(/\.builder-head-actions\s*\{[^}]*flex:\s*none;[^}]*margin-left:\s*auto/);
+    // An open project's header no longer takes the whole row and pushes the buttons under it.
+    expect(css).not.toMatch(/\.builder-head > \.project-header:not\(\.is-empty\)\s*\{[^}]*flex-basis:\s*100%/);
+  });
+
+  it("opens Audio and advanced when a control inside it blocks Generate", () => {
+    const html = renderToStaticMarkup(createElement(Composer, { ...promptProps, advancedBlock: true }));
+    expect(html).toContain('<details class="builder-advanced" open="">');
   });
 
   it("shows applied looks as numbered chips under the prompt, not in the prompt", () => {

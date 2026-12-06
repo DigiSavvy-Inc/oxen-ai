@@ -5,6 +5,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type DragEvent,
   type PointerEvent,
   type ReactNode,
@@ -58,6 +59,7 @@ import {
   holdPromptAnchor,
   shouldHoldPage,
 } from "../lib/scroll-hold";
+import { advancedOpenAfterToggle } from "../lib/builder";
 import { attachSectionCount, attachSections, dropsBefore, sectionMoveTarget, type AttachSectionKind } from "../lib/attach-sections";
 import { copyPromptText, pastedImages } from "../lib/clipboard";
 import { prependMissingBindings, referenceBindingText, referenceRoleTitle } from "../lib/reference-roles";
@@ -338,6 +340,14 @@ type Props = {
   modelDetail?: (modelId: string) => string | null;
   /** More than one provider key is saved, so the provider is named where money is committed. */
   showProviderName?: boolean;
+  /** The project switcher at the left of the builder's header row. */
+  projectSwitcher?: ReactNode;
+  /** New in the header row: clears the builder and starts something new. */
+  onStartNew?: () => void;
+  /** Buy Credits with the live balance, in the builder's footer beside Generate. */
+  creditMeter?: ReactNode;
+  /** A control inside Audio and advanced blocks Generate (a speech model's voice), so it opens. */
+  advancedBlock?: boolean;
 };
 
 const PROMPT_HEIGHT_BASE = 96;
@@ -391,6 +401,9 @@ export function Composer(props: Props) {
   const lastAttach = useRef<number | null>(null);
   const lastMentions = useRef<boolean | null>(null);
   const holding = useRef(false);
+  // A required control in Audio and advanced that blocks Generate keeps it open through the
+  // `open` prop below, so no state has to follow the block.
+  const [advancedOpen, setAdvancedOpen] = useState(false);
 
   const selectedModel = props.models.find((item) => item.id === props.model);
   const imageMax = attachKindCap(props.controls, props.mode, "image", selectedModel);
@@ -921,7 +934,9 @@ export function Composer(props: Props) {
     event.preventDefault();
     const handle = event.currentTarget;
     const startY = event.clientY;
-    const startHeight = promptHeight;
+    // On desktop the prompt fills the builder, so a drag starts from the height it shows.
+    const shown = promptRef.current?.parentElement?.offsetHeight ?? 0;
+    const startHeight = Math.min(PROMPT_HEIGHT_MAX, Math.max(promptHeight, shown));
     handle.setPointerCapture(event.pointerId);
     function onMove(move: globalThis.PointerEvent) {
       const next = Math.round(startHeight + (move.clientY - startY));
@@ -1104,26 +1119,131 @@ export function Composer(props: Props) {
         onDragLeave={onFileDragLeave}
         onDrop={onFileDrop}
       >
-        <div className="mode-row">
-          {ALL_MODES.map((m) => {
-            const unsupported = Boolean(selectedModel && !modelSupportsMode(selectedModel, m));
-            return (
+        <div className="builder-head">
+          {props.projectSwitcher}
+          <div className="builder-head-actions">
+            <div className="prompt-actions builder-saved" role="group" aria-label="Saved prompts" ref={savedMenuRef}>
+            <div className="saved-prompts">
               <button
-                key={m}
                 type="button"
-                className={`mode-chip${props.mode === m ? " active" : ""}${unsupported ? " is-ghost" : ""}`}
-                aria-pressed={props.mode === m}
-                title={
-                  unsupported
-                    ? `${MODE_LABELS[m]} isn’t available for this model — choosing it clears the model`
-                    : MODE_LABELS[m]
-                }
-                onClick={() => props.onModeChange(m)}
+                className="prompt-action"
+                disabled={!props.prompt.trim() || savingPrompt || (!props.onSavePrompt && !canSaveToProject)}
+                onClick={openNewPromptDraft}
               >
-                {MODE_LABELS[m]}
+                Save prompt
               </button>
-            );
-          })}
+              {promptMenu === "save" && promptDraft && !promptDraft.id ? (
+                <div
+                  className="saved-prompts-menu"
+                  role="dialog"
+                  aria-label={promptDraft.target === "project" ? "Save project prompt" : "Save prompt"}
+                >
+                  {promptEditor("Save")}
+                </div>
+              ) : null}
+            </div>
+            {showSaved ? (
+              <span className="prompt-saved" aria-live="polite">
+                Saved
+              </span>
+            ) : null}
+            {hasSavedPrompts ? (
+              <div className="saved-prompts">
+                <button
+                  type="button"
+                  className="prompt-action"
+                  aria-expanded={promptMenu === "load"}
+                  aria-haspopup="listbox"
+                  onClick={openLoadMenu}
+                >
+                  Load prompt
+                </button>
+                {promptMenu === "load" ? (
+                  <div className="saved-prompts-menu" role="listbox" aria-label="Saved prompts">
+                    {promptDraft?.id ? promptEditor("Save changes") : null}
+                    {(props.savedPrompts ?? []).map((item) => (
+                      <div key={item.id} className="saved-prompt-row">
+                        <button
+                          type="button"
+                          className="saved-prompt-load"
+                          role="option"
+                          title={item.body}
+                          onClick={() => loadSavedPrompt(item.body)}
+                        >
+                          {savedPromptLabel(item)}
+                        </button>
+                        <button
+                          type="button"
+                          className="saved-prompt-edit"
+                          aria-label={`Edit ${savedPromptLabel(item)}`}
+                          onClick={() => {
+                            setPromptDraft({ id: item.id, name: item.name, body: item.body });
+                            setPromptMenu("load");
+                          }}
+                        >
+                          Edit
+                        </button>
+                        {canSaveToProject && props.onCopySavedPromptToProject ? (
+                          <button
+                            type="button"
+                            className="saved-prompt-edit"
+                            aria-label={`Copy ${savedPromptLabel(item)} to this project`}
+                            title="Copy into the open project as an On request prompt. My prompts keeps it too."
+                            onClick={() => void props.onCopySavedPromptToProject?.(item)}
+                          >
+                            To project
+                          </button>
+                        ) : null}
+                        {props.onDeleteSavedPrompt ? (
+                          <button
+                            type="button"
+                            className="saved-prompt-delete"
+                            aria-label="Delete saved prompt"
+                            onClick={() => void props.onDeleteSavedPrompt?.(item.id)}
+                          >
+                            ×
+                          </button>
+                        ) : null}
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+            </div>
+            {props.onStartNew ? (
+              <button
+                type="button"
+                className="ghost-btn builder-new"
+                title="Clear the builder and start something new"
+                onClick={props.onStartNew}
+              >
+                New
+              </button>
+            ) : null}
+          </div>
+        </div>
+
+        <div className="builder-refs" role="group" aria-labelledby="builder-refs-label">
+          <div className="builder-refs-head">
+            <span className="builder-label" id="builder-refs-label">
+              References
+            </span>
+          {showDropzone && fileAccept ? (
+            <label className="ghost-btn attach">
+              Add media
+              <input
+                ref={fileRef}
+                type="file"
+                accept={fileAccept}
+                multiple
+                onChange={(e) => {
+                  props.onAddFiles(e.target.files);
+                  e.target.value = "";
+                }}
+              />
+            </label>
+          ) : null}
           {galleryAvailable ? (
             <button
               type="button"
@@ -1142,11 +1262,306 @@ export function Composer(props: Props) {
               </span>
             </button>
           ) : null}
+          </div>
+        {props.attachments.length > 0 || (props.documents ?? []).length > 0 ? (
+          <div className="attach-preview" ref={attachPreviewRef}>
+            {mediaSections.map((section) => {
+              const indices = section.entries.map((entry) => entry.index);
+              const dragPosition =
+                dragIndex != null && dragKind === section.kind ? indices.indexOf(dragIndex) : -1;
+              const showDropAt = (position: number) =>
+                dragPosition >= 0 &&
+                dropAt?.kind === section.kind &&
+                dropAt.position === position &&
+                position !== dragPosition &&
+                position !== dragPosition + 1;
+              return (
+                <section
+                  key={section.kind}
+                  className={`attach-section is-kind-${section.kind}${capsKnown && section.unused ? " is-unused" : ""}`}
+                  aria-label={section.label}
+                >
+                  <AttachSectionHead
+                    label={section.label}
+                    count={attachSectionCount(section.entries.length, capsKnown ? section.cap : null)}
+                    unused={capsKnown && section.unused}
+                  />
+                  <div
+                    className="attach-section-grid"
+                    onDragOver={(event) => {
+                      if (isFileDrag(event) || isGalleryItemDrag(event.dataTransfer.types)) return;
+                      if (dragKind !== section.kind) return;
+                      event.preventDefault();
+                      event.dataTransfer.dropEffect = "move";
+                    }}
+                    onDrop={(event) => {
+                      if (isFileDrag(event) || isGalleryItemDrag(event.dataTransfer.types)) return;
+                      event.preventDefault();
+                      const from = Number(event.dataTransfer.getData("text/plain"));
+                      const position = dropAt?.kind === section.kind ? dropAt.position : indices.length;
+                      setDragIndex(null);
+                      setDropAt(null);
+                      if (!Number.isInteger(from) || !indices.includes(from)) return;
+                      props.onReorderAttachments(from, sectionMoveTarget(indices, from, position));
+                    }}
+                  >
+                    {section.entries.map(({ item, index }, position) => {
+                      const ofKind = props.attachments.filter((entry) => entry.kind === item.kind);
+                      const kindIndex = ofKind.indexOf(item);
+                      const token = tokenForItem(mentionSource, item, index);
+                      const roleField = faceFieldForKind(item.kind);
+                      const showRole = Boolean(
+                        roleField &&
+                          props.controls?.slots.some((slot) => slot.field === roleField) &&
+                          props.controls?.slots.some(
+                            (slot) => slot.kind === item.kind && !slot.field.includes("face"),
+                          ),
+                      );
+                      const frames = props.controls?.frames ?? null;
+                      const frameHasFace = item.frame
+                        ? item.frame === "first"
+                          ? frames?.firstFace
+                          : frames?.lastFace
+                        : false;
+                      const referenceRole = normalizeMediaRole(item.role);
+                      return (
+                        <Fragment key={`${item.kind}-${item.name}-${index}`}>
+                          {showDropAt(position) ? (
+                            <div className="attach-drop-slot" aria-hidden>
+                              Drop
+                            </div>
+                          ) : null}
+                          <div
+                            className={`attach-chip${dragIndex === index ? " is-dragging" : ""}${item.held ? " is-held" : ""}${item.frame ? ` is-frame is-frame-${item.frame}` : ""}`}
+                            draggable={item.origin !== "name"}
+                            onDragStart={(event) => {
+                              if ((event.target as HTMLElement).closest("button, select")) {
+                                event.preventDefault();
+                                return;
+                              }
+                              event.dataTransfer.effectAllowed = "move";
+                              event.dataTransfer.setData("text/plain", String(index));
+                              setDragIndex(index);
+                            }}
+                            onDragOver={(event) => {
+                              if (isFileDrag(event) || isGalleryItemDrag(event.dataTransfer.types)) return;
+                              // Another kind's chip is not a drop target, so a chip stays in its own section.
+                              if (dragKind !== item.kind) return;
+                              event.preventDefault();
+                              event.stopPropagation();
+                              event.dataTransfer.dropEffect = "move";
+                              const before = dropsBefore(
+                                event.currentTarget.getBoundingClientRect(),
+                                { x: event.clientX, y: event.clientY },
+                                event.currentTarget.parentElement?.clientWidth ?? 0,
+                              );
+                              const next = before ? position : position + 1;
+                              if (dropAt?.kind !== section.kind || dropAt.position !== next) {
+                                setDropAt({ kind: section.kind, position: next });
+                              }
+                            }}
+                            onDragEnd={() => {
+                              setDragIndex(null);
+                              setDropAt(null);
+                            }}
+                          >
+                            {/* A chip that came from a name in the prompt follows the prompt, so it has no handle. */}
+                            <span
+                              className="attach-grip"
+                              aria-hidden
+                              style={item.origin === "name" ? { visibility: "hidden" } : undefined}
+                            >
+                              ⋮⋮
+                            </span>
+                            <div className="attach-thumb">
+                              {item.kind === "image" ? (
+                                <img src={item.preview} alt="" draggable={false} />
+                              ) : item.kind === "video" ? (
+                                <video src={item.preview} muted draggable={false} />
+                              ) : (
+                                <AudioAttachControl src={item.preview} name={item.name} token={token} />
+                              )}
+                              {item.kind !== "audio" && item.preview ? (
+                                <ExpandMediaButton
+                                  label={`Preview ${token}`}
+                                  preview={item.preview}
+                                  kind={item.kind === "video" ? "video" : "image"}
+                                />
+                              ) : null}
+                            </div>
+                            <span className="attach-chip-copy">
+                              <span className="attach-chip-token">
+                                {item.frame ? frameLabel(item.frame) : mentionChipLabel(token)}
+                              </span>
+                              {item.via ? (
+                                <span className="attach-chip-via" title={item.via}>
+                                  {item.via}
+                                </span>
+                              ) : null}
+                              {item.held ? (
+                                <span
+                                  className="attach-chip-via"
+                                  title={`Not sent. Mention ${token} in the prompt to send it.`}
+                                >
+                                  Not sent · no {token}
+                                </span>
+                              ) : null}
+                              <span className="attach-chip-name" title={item.name}>
+                                {shortenFileName(item.name)}
+                              </span>
+                              <span className="attach-name-tip" role="tooltip">
+                                {item.name}
+                              </span>
+                            </span>
+                            {frames?.references && item.kind === "image" && item.origin !== "name" ? (
+                              <select
+                                className="attach-role is-plain"
+                                aria-label={`Use ${token} as`}
+                                title="A first or last frame is followed exactly. A reference only guides the look."
+                                value={item.frame ?? "ref"}
+                                onChange={(event) =>
+                                  props.onAttachmentFrameChange?.(
+                                    index,
+                                    event.target.value === "first" || event.target.value === "last"
+                                      ? event.target.value
+                                      : "ref",
+                                  )
+                                }
+                              >
+                                <option value="ref">Reference</option>
+                                <option value="first">First frame</option>
+                                <option value="last">Last frame</option>
+                              </select>
+                            ) : null}
+                            {item.frame && frameHasFace ? (
+                              <label
+                                className="attach-face"
+                                title="Turn on when this frame shows a real person’s face. The model may block it otherwise."
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(props.frameFace?.[item.frame])}
+                                  onChange={(event) => props.onFrameFaceChange?.(item.frame!, event.target.checked)}
+                                />
+                                Real face
+                              </label>
+                            ) : null}
+                            {showRole && !item.frame ? (
+                              <select
+                                className={`attach-role${referenceRoleUsesFace(referenceRole) ? "" : " is-plain"}`}
+                                aria-label={`Reference role for ${token}`}
+                                title={referenceRoleTitle(referenceRole)}
+                                value={referenceRole}
+                                onChange={(event) =>
+                                  props.onAttachmentRoleChange(index, normalizeMediaRole(event.target.value))
+                                }
+                              >
+                                {REFERENCE_ROLES.map((value) => (
+                                  <option key={value} value={value} title={referenceRoleTitle(value)}>
+                                    {referenceRoleLabel(value)}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : null}
+                            <button
+                              className="ghost-btn"
+                              type="button"
+                              onClick={() => props.onClearAttachment(item.kind, kindIndex)}
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        </Fragment>
+                      );
+                    })}
+                    {showDropAt(indices.length) ? (
+                      <div className="attach-drop-slot" aria-hidden>
+                        Drop
+                      </div>
+                    ) : null}
+                  </div>
+                </section>
+              );
+            })}
+            {documentSection ? (
+              <section
+                className={`attach-section is-kind-document${capsKnown && documentSection.unused ? " is-unused" : ""}`}
+                aria-label={documentSection.label}
+              >
+                <AttachSectionHead
+                  label={documentSection.label}
+                  count={attachSectionCount(
+                    documentSection.entries.length,
+                    capsKnown ? documentSection.cap : null,
+                  )}
+                  unused={capsKnown && documentSection.unused}
+                />
+                <div className="attach-section-grid">
+                  {documentSection.entries.map(({ item: doc, index }) => (
+                    <div key={`${doc.name}-${index}`} className="attach-chip">
+                      <span className="attach-chip-copy">
+                        <span className="attach-chip-token">PDF</span>
+                        <span className="attach-chip-name" title={doc.name}>
+                          {shortenFileName(doc.name)}
+                        </span>
+                      </span>
+                      <button type="button" className="ghost-btn" onClick={() => props.onClearDocument?.(index)}>
+                        Remove
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            ) : null}
+            {bindingText || (framesOnly && imageCount > 0) || props.attachSummary ? (
+              <div className="attach-actions">
+                {bindingText ? (
+                  <button
+                    className="ghost-btn"
+                    type="button"
+                    title="Add a line for each reference. A line already in the prompt is left as it is. Name the people yourself."
+                    onClick={insertBindings}
+                  >
+                    Insert bindings
+                  </button>
+                ) : null}
+                {framesOnly && imageCount > 0 ? (
+                  <span className="attach-count">
+                    {imageCount < 2
+                      ? "Add a second image for the last frame."
+                      : "Drag to swap first and last."}
+                  </span>
+                ) : null}
+                {props.attachSummary ? (
+                  <button
+                    type="button"
+                    className={`ghost-btn attach-summary${props.attachSummary.partial ? " is-partial" : ""}`}
+                    title="Open the references to choose which are active"
+                    onClick={props.attachSummary.onOpen}
+                  >
+                    {props.attachSummary.label}
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+        ) : props.attachSummary ? (
+          <div className="attach-preview attach-preview-empty" ref={attachPreviewRef}>
+            <button
+              type="button"
+              className={`ghost-btn attach-summary${props.attachSummary.partial ? " is-partial" : ""}`}
+              title="Open the references to choose which are active"
+              onClick={props.attachSummary.onOpen}
+            >
+              {props.attachSummary.label}
+            </button>
+          </div>
+        ) : null}
         </div>
 
         <div className="prompt-drop">
           <div className="prompt-box">
-            <div className="prompt-field" style={{ height: promptHeight }}>
+            <div className="prompt-field" style={{ "--prompt-height": `${promptHeight}px` } as CSSProperties}>
             <div className="prompt-highlight" aria-hidden ref={highlightRef}>
               {highlightParts.map((part, index) => {
                 if (part.type === "text") return <span key={`t-${index}`}>{part.value}</span>;
@@ -1287,94 +1702,7 @@ export function Composer(props: Props) {
               }}
             />
           </div>
-          <div className="prompt-actions" ref={savedMenuRef}>
-            <div className="saved-prompts">
-              <button
-                type="button"
-                className="prompt-action"
-                disabled={!props.prompt.trim() || savingPrompt || (!props.onSavePrompt && !canSaveToProject)}
-                onClick={openNewPromptDraft}
-              >
-                Save prompt
-              </button>
-              {promptMenu === "save" && promptDraft && !promptDraft.id ? (
-                <div
-                  className="saved-prompts-menu"
-                  role="dialog"
-                  aria-label={promptDraft.target === "project" ? "Save project prompt" : "Save prompt"}
-                >
-                  {promptEditor("Save")}
-                </div>
-              ) : null}
-            </div>
-            {showSaved ? (
-              <span className="prompt-saved" aria-live="polite">
-                Saved
-              </span>
-            ) : null}
-            {hasSavedPrompts ? (
-              <div className="saved-prompts">
-                <button
-                  type="button"
-                  className="prompt-action"
-                  aria-expanded={promptMenu === "load"}
-                  aria-haspopup="listbox"
-                  onClick={openLoadMenu}
-                >
-                  Load prompt
-                </button>
-                {promptMenu === "load" ? (
-                  <div className="saved-prompts-menu" role="listbox" aria-label="Saved prompts">
-                    {promptDraft?.id ? promptEditor("Save changes") : null}
-                    {(props.savedPrompts ?? []).map((item) => (
-                      <div key={item.id} className="saved-prompt-row">
-                        <button
-                          type="button"
-                          className="saved-prompt-load"
-                          role="option"
-                          title={item.body}
-                          onClick={() => loadSavedPrompt(item.body)}
-                        >
-                          {savedPromptLabel(item)}
-                        </button>
-                        <button
-                          type="button"
-                          className="saved-prompt-edit"
-                          aria-label={`Edit ${savedPromptLabel(item)}`}
-                          onClick={() => {
-                            setPromptDraft({ id: item.id, name: item.name, body: item.body });
-                            setPromptMenu("load");
-                          }}
-                        >
-                          Edit
-                        </button>
-                        {canSaveToProject && props.onCopySavedPromptToProject ? (
-                          <button
-                            type="button"
-                            className="saved-prompt-edit"
-                            aria-label={`Copy ${savedPromptLabel(item)} to this project`}
-                            title="Copy into the open project as an On request prompt. My prompts keeps it too."
-                            onClick={() => void props.onCopySavedPromptToProject?.(item)}
-                          >
-                            To project
-                          </button>
-                        ) : null}
-                        {props.onDeleteSavedPrompt ? (
-                          <button
-                            type="button"
-                            className="saved-prompt-delete"
-                            aria-label="Delete saved prompt"
-                            onClick={() => void props.onDeleteSavedPrompt?.(item.id)}
-                          >
-                            ×
-                          </button>
-                        ) : null}
-                      </div>
-                    ))}
-                  </div>
-                ) : null}
-              </div>
-            ) : null}
+          <div className="prompt-actions">
             {looksEnabled ? (
               <div className="saved-prompts look-actions">
                 <button
@@ -1679,322 +2007,34 @@ export function Composer(props: Props) {
           ) : null}
         </div>
 
-        {props.attachments.length > 0 || (props.documents ?? []).length > 0 ? (
-          <div className="attach-preview" ref={attachPreviewRef}>
-            {mediaSections.map((section) => {
-              const indices = section.entries.map((entry) => entry.index);
-              const dragPosition =
-                dragIndex != null && dragKind === section.kind ? indices.indexOf(dragIndex) : -1;
-              const showDropAt = (position: number) =>
-                dragPosition >= 0 &&
-                dropAt?.kind === section.kind &&
-                dropAt.position === position &&
-                position !== dragPosition &&
-                position !== dragPosition + 1;
-              return (
-                <section
-                  key={section.kind}
-                  className={`attach-section is-kind-${section.kind}${capsKnown && section.unused ? " is-unused" : ""}`}
-                  aria-label={section.label}
-                >
-                  <AttachSectionHead
-                    label={section.label}
-                    count={attachSectionCount(section.entries.length, capsKnown ? section.cap : null)}
-                    unused={capsKnown && section.unused}
-                  />
-                  <div
-                    className="attach-section-grid"
-                    onDragOver={(event) => {
-                      if (isFileDrag(event) || isGalleryItemDrag(event.dataTransfer.types)) return;
-                      if (dragKind !== section.kind) return;
-                      event.preventDefault();
-                      event.dataTransfer.dropEffect = "move";
-                    }}
-                    onDrop={(event) => {
-                      if (isFileDrag(event) || isGalleryItemDrag(event.dataTransfer.types)) return;
-                      event.preventDefault();
-                      const from = Number(event.dataTransfer.getData("text/plain"));
-                      const position = dropAt?.kind === section.kind ? dropAt.position : indices.length;
-                      setDragIndex(null);
-                      setDropAt(null);
-                      if (!Number.isInteger(from) || !indices.includes(from)) return;
-                      props.onReorderAttachments(from, sectionMoveTarget(indices, from, position));
-                    }}
-                  >
-                    {section.entries.map(({ item, index }, position) => {
-                      const ofKind = props.attachments.filter((entry) => entry.kind === item.kind);
-                      const kindIndex = ofKind.indexOf(item);
-                      const token = tokenForItem(mentionSource, item, index);
-                      const roleField = faceFieldForKind(item.kind);
-                      const showRole = Boolean(
-                        roleField &&
-                          props.controls?.slots.some((slot) => slot.field === roleField) &&
-                          props.controls?.slots.some(
-                            (slot) => slot.kind === item.kind && !slot.field.includes("face"),
-                          ),
-                      );
-                      const frames = props.controls?.frames ?? null;
-                      const frameHasFace = item.frame
-                        ? item.frame === "first"
-                          ? frames?.firstFace
-                          : frames?.lastFace
-                        : false;
-                      const referenceRole = normalizeMediaRole(item.role);
-                      return (
-                        <Fragment key={`${item.kind}-${item.name}-${index}`}>
-                          {showDropAt(position) ? (
-                            <div className="attach-drop-slot" aria-hidden>
-                              Drop
-                            </div>
-                          ) : null}
-                          <div
-                            className={`attach-chip${dragIndex === index ? " is-dragging" : ""}${item.held ? " is-held" : ""}${item.frame ? ` is-frame is-frame-${item.frame}` : ""}`}
-                            draggable={item.origin !== "name"}
-                            onDragStart={(event) => {
-                              if ((event.target as HTMLElement).closest("button, select")) {
-                                event.preventDefault();
-                                return;
-                              }
-                              event.dataTransfer.effectAllowed = "move";
-                              event.dataTransfer.setData("text/plain", String(index));
-                              setDragIndex(index);
-                            }}
-                            onDragOver={(event) => {
-                              if (isFileDrag(event) || isGalleryItemDrag(event.dataTransfer.types)) return;
-                              // Another kind's chip is not a drop target, so a chip stays in its own section.
-                              if (dragKind !== item.kind) return;
-                              event.preventDefault();
-                              event.stopPropagation();
-                              event.dataTransfer.dropEffect = "move";
-                              const before = dropsBefore(
-                                event.currentTarget.getBoundingClientRect(),
-                                { x: event.clientX, y: event.clientY },
-                                event.currentTarget.parentElement?.clientWidth ?? 0,
-                              );
-                              const next = before ? position : position + 1;
-                              if (dropAt?.kind !== section.kind || dropAt.position !== next) {
-                                setDropAt({ kind: section.kind, position: next });
-                              }
-                            }}
-                            onDragEnd={() => {
-                              setDragIndex(null);
-                              setDropAt(null);
-                            }}
-                          >
-                            {/* A chip that came from a name in the prompt follows the prompt, so it has no handle. */}
-                            <span
-                              className="attach-grip"
-                              aria-hidden
-                              style={item.origin === "name" ? { visibility: "hidden" } : undefined}
-                            >
-                              ⋮⋮
-                            </span>
-                            <div className="attach-thumb">
-                              {item.kind === "image" ? (
-                                <img src={item.preview} alt="" draggable={false} />
-                              ) : item.kind === "video" ? (
-                                <video src={item.preview} muted draggable={false} />
-                              ) : (
-                                <AudioAttachControl src={item.preview} name={item.name} token={token} />
-                              )}
-                              {item.kind !== "audio" && item.preview ? (
-                                <ExpandMediaButton
-                                  label={`Preview ${token}`}
-                                  preview={item.preview}
-                                  kind={item.kind === "video" ? "video" : "image"}
-                                />
-                              ) : null}
-                            </div>
-                            <span className="attach-chip-copy">
-                              <span className="attach-chip-token">
-                                {item.frame ? frameLabel(item.frame) : mentionChipLabel(token)}
-                              </span>
-                              {item.via ? (
-                                <span className="attach-chip-via" title={item.via}>
-                                  {item.via}
-                                </span>
-                              ) : null}
-                              {item.held ? (
-                                <span
-                                  className="attach-chip-via"
-                                  title={`Not sent. Mention ${token} in the prompt to send it.`}
-                                >
-                                  Not sent · no {token}
-                                </span>
-                              ) : null}
-                              <span className="attach-chip-name" title={item.name}>
-                                {shortenFileName(item.name)}
-                              </span>
-                              <span className="attach-name-tip" role="tooltip">
-                                {item.name}
-                              </span>
-                            </span>
-                            {frames?.references && item.kind === "image" && item.origin !== "name" ? (
-                              <select
-                                className="attach-role is-plain"
-                                aria-label={`Use ${token} as`}
-                                title="A first or last frame is followed exactly. A reference only guides the look."
-                                value={item.frame ?? "ref"}
-                                onChange={(event) =>
-                                  props.onAttachmentFrameChange?.(
-                                    index,
-                                    event.target.value === "first" || event.target.value === "last"
-                                      ? event.target.value
-                                      : "ref",
-                                  )
-                                }
-                              >
-                                <option value="ref">Reference</option>
-                                <option value="first">First frame</option>
-                                <option value="last">Last frame</option>
-                              </select>
-                            ) : null}
-                            {item.frame && frameHasFace ? (
-                              <label
-                                className="attach-face"
-                                title="Turn on when this frame shows a real person’s face. The model may block it otherwise."
-                              >
-                                <input
-                                  type="checkbox"
-                                  checked={Boolean(props.frameFace?.[item.frame])}
-                                  onChange={(event) => props.onFrameFaceChange?.(item.frame!, event.target.checked)}
-                                />
-                                Real face
-                              </label>
-                            ) : null}
-                            {showRole && !item.frame ? (
-                              <select
-                                className={`attach-role${referenceRoleUsesFace(referenceRole) ? "" : " is-plain"}`}
-                                aria-label={`Reference role for ${token}`}
-                                title={referenceRoleTitle(referenceRole)}
-                                value={referenceRole}
-                                onChange={(event) =>
-                                  props.onAttachmentRoleChange(index, normalizeMediaRole(event.target.value))
-                                }
-                              >
-                                {REFERENCE_ROLES.map((value) => (
-                                  <option key={value} value={value} title={referenceRoleTitle(value)}>
-                                    {referenceRoleLabel(value)}
-                                  </option>
-                                ))}
-                              </select>
-                            ) : null}
-                            <button
-                              className="ghost-btn"
-                              type="button"
-                              onClick={() => props.onClearAttachment(item.kind, kindIndex)}
-                            >
-                              Remove
-                            </button>
-                          </div>
-                        </Fragment>
-                      );
-                    })}
-                    {showDropAt(indices.length) ? (
-                      <div className="attach-drop-slot" aria-hidden>
-                        Drop
-                      </div>
-                    ) : null}
-                  </div>
-                </section>
-              );
-            })}
-            {documentSection ? (
-              <section
-                className={`attach-section is-kind-document${capsKnown && documentSection.unused ? " is-unused" : ""}`}
-                aria-label={documentSection.label}
-              >
-                <AttachSectionHead
-                  label={documentSection.label}
-                  count={attachSectionCount(
-                    documentSection.entries.length,
-                    capsKnown ? documentSection.cap : null,
-                  )}
-                  unused={capsKnown && documentSection.unused}
-                />
-                <div className="attach-section-grid">
-                  {documentSection.entries.map(({ item: doc, index }) => (
-                    <div key={`${doc.name}-${index}`} className="attach-chip">
-                      <span className="attach-chip-copy">
-                        <span className="attach-chip-token">PDF</span>
-                        <span className="attach-chip-name" title={doc.name}>
-                          {shortenFileName(doc.name)}
-                        </span>
-                      </span>
-                      <button type="button" className="ghost-btn" onClick={() => props.onClearDocument?.(index)}>
-                        Remove
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </section>
-            ) : null}
-            {bindingText || (framesOnly && imageCount > 0) || props.attachSummary ? (
-              <div className="attach-actions">
-                {bindingText ? (
-                  <button
-                    className="ghost-btn"
-                    type="button"
-                    title="Add a line for each reference. A line already in the prompt is left as it is. Name the people yourself."
-                    onClick={insertBindings}
-                  >
-                    Insert bindings
-                  </button>
-                ) : null}
-                {framesOnly && imageCount > 0 ? (
-                  <span className="attach-count">
-                    {imageCount < 2
-                      ? "Add a second image for the last frame."
-                      : "Drag to swap first and last."}
-                  </span>
-                ) : null}
-                {props.attachSummary ? (
-                  <button
-                    type="button"
-                    className={`ghost-btn attach-summary${props.attachSummary.partial ? " is-partial" : ""}`}
-                    title="Open the references to choose which are active"
-                    onClick={props.attachSummary.onOpen}
-                  >
-                    {props.attachSummary.label}
-                  </button>
-                ) : null}
-              </div>
-            ) : null}
-          </div>
-        ) : props.attachSummary ? (
-          <div className="attach-preview attach-preview-empty" ref={attachPreviewRef}>
-            <button
-              type="button"
-              className={`ghost-btn attach-summary${props.attachSummary.partial ? " is-partial" : ""}`}
-              title="Open the references to choose which are active"
-              onClick={props.attachSummary.onOpen}
-            >
-              {props.attachSummary.label}
-            </button>
-          </div>
-        ) : null}
-
         {props.error ? <div className="error-banner">{props.error}</div> : null}
 
-        <div className="composer-toolbar">
-          {providerOptions.length > 1 && props.onProviderChange ? (
-            <ToolbarField label="Provider">
-              <select
-                className="select"
-                aria-label="Provider"
-                value={provider}
-                onChange={(e) => props.onProviderChange?.(e.target.value as ProviderId)}
+        <div className="builder-settings" role="group" aria-labelledby="builder-settings-label">
+          <span className="builder-label" id="builder-settings-label">
+            Settings
+          </span>
+        <div className="mode-row">
+          {ALL_MODES.map((m) => {
+            const unsupported = Boolean(selectedModel && !modelSupportsMode(selectedModel, m));
+            return (
+              <button
+                key={m}
+                type="button"
+                className={`mode-chip${props.mode === m ? " active" : ""}${unsupported ? " is-ghost" : ""}`}
+                aria-pressed={props.mode === m}
+                title={
+                  unsupported
+                    ? `${MODE_LABELS[m]} isn’t available for this model — choosing it clears the model`
+                    : MODE_LABELS[m]
+                }
+                onClick={() => props.onModeChange(m)}
               >
-                {providerOptions.map((option) => (
-                  <option key={option.id} value={option.id}>
-                    {option.id === provider && props.providerBalance != null
-                      ? `${providerDisplayLabel(option.id)} ($${props.providerBalance.toFixed(2)})`
-                      : providerDisplayLabel(option.id)}
-                  </option>
-                ))}
-              </select>
-            </ToolbarField>
-          ) : null}
+                {MODE_LABELS[m]}
+              </button>
+            );
+          })}
+        </div>
+        <div className="composer-toolbar builder-main-settings">
           <ModelMenu
             models={props.models}
             preferred={onOxen ? props.preferred : []}
@@ -2004,24 +2044,10 @@ export function Composer(props: Props) {
             onChange={props.onModelChange}
             detail={props.modelDetail ? (entry) => props.modelDetail?.(entry.id) ?? null : undefined}
           />
-          {onOxen ? (
-          <ToolbarField label="Favorite">
-            <button
-              type="button"
-              className={`ghost-btn star-btn${props.isFavorite ? " active" : ""}`}
-              onClick={props.onToggleFavorite}
-              disabled={!props.model}
-              aria-pressed={props.isFavorite}
-              aria-label={props.isFavorite ? "Remove from Oxen favorites" : "Add to Oxen favorites"}
-              title={props.isFavorite ? "Remove from Oxen favorites" : "Add to Oxen favorites"}
-            >
-              {props.isFavorite ? "★" : "☆"}
-            </button>
-          </ToolbarField>
-          ) : null}
-
           {props.mode !== "chat" ? (
           <>
+          {/* The task slot: the row under the model. #99 (Edit / Extend task control) goes here. */}
+          <div className="builder-task-slot">
           {showReferenceTask && referenceTasks ? (
             <ToolbarField label="Task">
               <select
@@ -2040,6 +2066,53 @@ export function Composer(props: Props) {
               </select>
             </ToolbarField>
           ) : null}
+          </div>
+
+          {durationLocked ? (
+            <ToolbarField label="Length">
+              <input className="field" aria-label="Duration" value="Auto" disabled readOnly style={{ width: 72 }} />
+            </ToolbarField>
+          ) : durationControl?.kind === "enum" ? (
+              <ToolbarField label="Length">
+                <select
+                  className="select"
+                  aria-label="Duration"
+                  value={
+                    durationControl.values.includes(props.duration)
+                      ? props.duration
+                      : nearestDurationValue(props.duration, durationControl)
+                  }
+                  onChange={(e) => props.onDurationChange(e.target.value)}
+                >
+                  {durationControl.values.map((value) => (
+                    <option key={value} value={value}>
+                      {value === "auto" ? "Auto" : value}
+                    </option>
+                  ))}
+                </select>
+              </ToolbarField>
+            ) : durationControl?.kind === "int" ? (
+              <ToolbarField label="Length">
+                <input
+                  className="field"
+                  type="number"
+                  inputMode="numeric"
+                  aria-label="Duration"
+                  min={durationControl.min}
+                  max={durationControl.max}
+                  step={durationControl.step ?? 1}
+                  value={props.duration}
+                  onChange={(e) =>
+                    props.onDurationChange(durationFieldValue(e.target.value, durationControl))
+                  }
+                  onBlur={() => {
+                    const next = nearestDurationValue(props.duration, durationControl);
+                    if (next !== props.duration) props.onDurationChange(next);
+                  }}
+                  style={{ width: 72 }}
+                />
+              </ToolbarField>
+            ) : null}
 
           {showAspect ? (
             <ToolbarField label="Aspect">
@@ -2065,52 +2138,78 @@ export function Composer(props: Props) {
             </ToolbarField>
           ) : null}
 
-          {durationLocked ? (
-            <ToolbarField label="Duration">
-              <input className="field" aria-label="Duration" value="Auto" disabled readOnly style={{ width: 72 }} />
+          <ToolbarField label="Outputs">
+            <select
+              className="select"
+              value={String(props.numGenerations)}
+              onChange={(e) => props.onNumGenerationsChange(Number(e.target.value) || 1)}
+            >
+              {[1, 2, 3, 4].map((n) => (
+                <option key={n} value={n}>
+                  {n}×
+                </option>
+              ))}
+            </select>
+          </ToolbarField>
+          </>
+          ) : null}
+        </div>
+        <details
+          className="builder-advanced"
+          open={advancedOpen || Boolean(props.advancedBlock)}
+          onToggle={(event) => {
+            const details = event.currentTarget;
+            const open = advancedOpenAfterToggle(details.open, Boolean(props.advancedBlock));
+            if (open !== details.open) details.open = open;
+            setAdvancedOpen(open);
+          }}
+        >
+          <summary
+            onClick={(event) => {
+              const open = Boolean(event.currentTarget.parentElement?.hasAttribute("open"));
+              // A click on an open summary closes it; while blocked that close is refused.
+              if (open && advancedOpenAfterToggle(false, Boolean(props.advancedBlock))) event.preventDefault();
+            }}
+          >
+            Audio and advanced
+          </summary>
+          <div className="composer-toolbar">
+          {providerOptions.length > 1 && props.onProviderChange ? (
+            <ToolbarField label="Provider">
+              <select
+                className="select"
+                aria-label="Provider"
+                value={provider}
+                onChange={(e) => props.onProviderChange?.(e.target.value as ProviderId)}
+              >
+                {providerOptions.map((option) => (
+                  <option key={option.id} value={option.id}>
+                    {option.id === provider && props.providerBalance != null
+                      ? `${providerDisplayLabel(option.id)} ($${props.providerBalance.toFixed(2)})`
+                      : providerDisplayLabel(option.id)}
+                  </option>
+                ))}
+              </select>
             </ToolbarField>
-          ) : durationControl?.kind === "enum" ? (
-              <ToolbarField label="Duration">
-                <select
-                  className="select"
-                  aria-label="Duration"
-                  value={
-                    durationControl.values.includes(props.duration)
-                      ? props.duration
-                      : nearestDurationValue(props.duration, durationControl)
-                  }
-                  onChange={(e) => props.onDurationChange(e.target.value)}
-                >
-                  {durationControl.values.map((value) => (
-                    <option key={value} value={value}>
-                      {value === "auto" ? "Auto" : value}
-                    </option>
-                  ))}
-                </select>
-              </ToolbarField>
-            ) : durationControl?.kind === "int" ? (
-              <ToolbarField label="Duration">
-                <input
-                  className="field"
-                  type="number"
-                  inputMode="numeric"
-                  aria-label="Duration"
-                  min={durationControl.min}
-                  max={durationControl.max}
-                  step={durationControl.step ?? 1}
-                  value={props.duration}
-                  onChange={(e) =>
-                    props.onDurationChange(durationFieldValue(e.target.value, durationControl))
-                  }
-                  onBlur={() => {
-                    const next = nearestDurationValue(props.duration, durationControl);
-                    if (next !== props.duration) props.onDurationChange(next);
-                  }}
-                  style={{ width: 72 }}
-                />
-              </ToolbarField>
-            ) : null}
+          ) : null}
+          {onOxen ? (
+          <ToolbarField label="Favorite">
+            <button
+              type="button"
+              className={`ghost-btn star-btn${props.isFavorite ? " active" : ""}`}
+              onClick={props.onToggleFavorite}
+              disabled={!props.model}
+              aria-pressed={props.isFavorite}
+              aria-label={props.isFavorite ? "Remove from Oxen favorites" : "Add to Oxen favorites"}
+              title={props.isFavorite ? "Remove from Oxen favorites" : "Add to Oxen favorites"}
+            >
+              {props.isFavorite ? "★" : "☆"}
+            </button>
+          </ToolbarField>
+          ) : null}
 
+          {props.mode !== "chat" ? (
+          <>
           {props.controls?.quality ? (
             <ToolbarField label="Quality">
               <select
@@ -2295,20 +2394,6 @@ export function Composer(props: Props) {
             </ToolbarField>
           ) : null}
 
-          <ToolbarField label="Count">
-            <select
-              className="select"
-              value={String(props.numGenerations)}
-              onChange={(e) => props.onNumGenerationsChange(Number(e.target.value) || 1)}
-            >
-              {[1, 2, 3, 4].map((n) => (
-                <option key={n} value={n}>
-                  {n}×
-                </option>
-              ))}
-            </select>
-          </ToolbarField>
-
           {props.voice != null && props.onVoiceChange ? (
             <ToolbarField label="Voice">
               <input
@@ -2404,61 +2489,10 @@ export function Composer(props: Props) {
           ) : null}
           </>
           ) : null}
-
-          {showDropzone && fileAccept ? (
-            <label className="ghost-btn attach">
-              Add media
-              <input
-                ref={fileRef}
-                type="file"
-                accept={fileAccept}
-                multiple
-                onChange={(e) => {
-                  props.onAddFiles(e.target.files);
-                  e.target.value = "";
-                }}
-              />
-            </label>
-          ) : null}
-
-          <button
-            type="button"
-            className="primary-btn"
-            disabled={!props.canGenerate || props.busy || Boolean(props.generateBlock)}
-            onClick={props.onGenerate}
-            title={props.generateBlock ?? "⌘↵"}
-            aria-label={
-              props.mode === "chat"
-                ? "Send, Command Enter"
-                : props.generateBlock
-                  ? props.generateBlock
-                  : props.busy
-                    ? "Queuing generation"
-                    : `Generate${nameOnButton ? ` on ${providerName}` : ""}${
-                        priceLabel ? `, estimated ${priceLabel}` : ""
-                      }, Command Enter`
-            }
-          >
-            {props.busy ? (
-              <Loader size="sm" label={props.mode === "chat" ? "Sending…" : "Queuing…"} />
-            ) : (
-              <>
-                {props.mode === "chat" ? "Send" : "Generate"}
-                {nameOnButton ? <span className="primary-btn-provider">· {providerName}</span> : null}
-                {props.mode !== "chat" && priceLabel ? (
-                  <span className="primary-btn-cost">
-                    {nameOnButton ? "· " : ""}
-                    {priceLabel}
-                  </span>
-                ) : null}
-                <span className="primary-btn-shortcut" aria-hidden>
-                  <kbd>⌘</kbd>
-                  <kbd>↵</kbd>
-                </span>
-              </>
-            )}
-          </button>
+          </div>
+        </details>
         </div>
+
         {props.generateBlock ? (
           <p className="composer-hint composer-block" role="alert">
             {props.generateBlock}
@@ -2515,6 +2549,49 @@ export function Composer(props: Props) {
             </section>
           </div>
         ) : null}
+        <div className="builder-foot">
+          {props.mode !== "chat" && priceLabel ? (
+            <span className="builder-cost">Estimated {priceLabel}</span>
+          ) : null}
+          {props.creditMeter}
+          <button
+            type="button"
+            className="primary-btn"
+            disabled={!props.canGenerate || props.busy || Boolean(props.generateBlock)}
+            onClick={props.onGenerate}
+            title={props.generateBlock ?? "⌘↵"}
+            aria-label={
+              props.mode === "chat"
+                ? "Send, Command Enter"
+                : props.generateBlock
+                  ? props.generateBlock
+                  : props.busy
+                    ? "Queuing generation"
+                    : `Generate${nameOnButton ? ` on ${providerName}` : ""}${
+                        priceLabel ? `, estimated ${priceLabel}` : ""
+                      }, Command Enter`
+            }
+          >
+            {props.busy ? (
+              <Loader size="sm" label={props.mode === "chat" ? "Sending…" : "Queuing…"} />
+            ) : (
+              <>
+                {props.mode === "chat" ? "Send" : "Generate"}
+                {nameOnButton ? <span className="primary-btn-provider">· {providerName}</span> : null}
+                {props.mode !== "chat" && priceLabel ? (
+                  <span className="primary-btn-cost">
+                    {nameOnButton ? "· " : ""}
+                    {priceLabel}
+                  </span>
+                ) : null}
+                <span className="primary-btn-shortcut" aria-hidden>
+                  <kbd>⌘</kbd>
+                  <kbd>↵</kbd>
+                </span>
+              </>
+            )}
+          </button>
+        </div>
         {dragging ? (
           <div className="prompt-drop-overlay" aria-hidden>
             {dropPhrase ? `Drop ${dropPhrase}` : "Choose a model that accepts this file"}

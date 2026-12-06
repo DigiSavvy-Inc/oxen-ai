@@ -6,7 +6,8 @@ import { timeAgo } from "../lib/time-ago";
 export type ProjectPanelView = "list" | "cast" | "jobs" | "spend" | "brief";
 
 type Props = {
-  project: StudioProject;
+  /** The open project, or null: the switcher then reads "No project". */
+  project: StudioProject | null;
   selection: CastSelection;
   galleryCount: number;
   view: ProjectPanelView | null;
@@ -18,6 +19,9 @@ type Props = {
   onClose: () => void;
   slotHandles?: string[];
   onOpenSlots?: () => void;
+  /** The project name is a button that opens Projects. */
+  onOpenProjects: () => void;
+  projectsOpen?: boolean;
 };
 
 function lastRunLabel(project: StudioProject): string {
@@ -26,16 +30,41 @@ function lastRunLabel(project: StudioProject): string {
   return `Ran ${timeAgo(latest)}`;
 }
 
+function ProjectSwitch({ label, open, onClick }: { label: string; open?: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      className="project-header-switch"
+      aria-expanded={open === true}
+      aria-controls="project-slide"
+      title="Open Projects"
+      onClick={onClick}
+    >
+      {label}
+    </button>
+  );
+}
+
 export function ProjectHeader(props: Props) {
+  const project = props.project;
+  if (!project) {
+    return (
+      <header className="project-header is-empty" aria-label="Project">
+        <strong className="project-header-name">
+          <ProjectSwitch label="No project" open={props.projectsOpen} onClick={props.onOpenProjects} />
+        </strong>
+      </header>
+    );
+  }
   const refs = props.selection.total;
   const galleries = props.galleryCount;
   const attached = castSummaryLabel(props.selection);
   const overBudget = props.selection.attached.length < refs;
   return (
-    <header className="project-header" aria-label={`Project ${props.project.name}`}>
+    <header className="project-header" aria-label={`Project ${project.name}`}>
       <div className="project-header-copy">
         <strong className="project-header-name">
-          {props.project.name}
+          <ProjectSwitch label={project.name} open={props.projectsOpen} onClick={props.onOpenProjects} />
           <span
             className={`project-origin is-${props.origin}`}
             title={
@@ -64,7 +93,7 @@ export function ProjectHeader(props: Props) {
             title="Open the jobs list"
             onClick={() => props.onOpen("jobs")}
           >
-            {lastRunLabel(props.project)}
+            {lastRunLabel(project)}
           </button>
           {props.onOpenSlots ? (
             <>
