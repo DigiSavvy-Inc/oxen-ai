@@ -80,9 +80,10 @@ test("on a phone an open project's card is compact and its prompt actions sit un
   await page.keyboard.press("Escape");
 
   const card = page.locator(".project-header:not(.is-empty)");
-  const view = page.viewportSize()!;
+  // Full width means the builder's content width, inside its own padding; the card used to take half of it.
   const cardBox = (await card.boundingBox())!;
-  expect(cardBox.width, "the card is full width").toBeGreaterThanOrEqual(view.width - 40);
+  const fieldBox = (await page.locator(".prompt-field:visible").first().boundingBox())!;
+  expect(cardBox.width, "the card is full width").toBeGreaterThanOrEqual(fieldBox.width - 2);
 
   // Row 1: the name and ×. Row 2: one summary line.
   const name = (await card.getByRole("button", { name: "Phone card" }).boundingBox())!;
