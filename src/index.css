@@ -1736,9 +1736,14 @@ button.history-expand-preview {
 }
 
 /* Add to slot sits right after Add to gallery instead of taking the free space. */
-.history-gallery-tools.history-slot-tools {
+.history-gallery-tools.history-slot-tools,
+.history-gallery-tools.history-project-tools {
   flex: 0 1 auto;
   margin-left: 0;
+}
+
+.history-project-tools .history-gallery-choice:disabled {
+  cursor: default;
 }
 
 .gallery-bulk .history-slot-tools .history-gallery-pop {

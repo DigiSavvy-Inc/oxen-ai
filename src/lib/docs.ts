@@ -305,6 +305,10 @@ export const DOC_ARTICLES: DocArticle[] = [
         type: "p",
         text: "A provider that reports what it charged, such as VideoRouter, replaces the estimate with that real charge once every output of the job has reported it, and the note under the totals says how many jobs that covers. When a project has runs on more than one provider, a line splits the total by provider.",
       },
+      {
+        type: "p",
+        text: "Media made outside a project, or in the wrong one, can be moved. Tick it in the Library, or open a set, and choose Add to project. The menu lists this profile’s projects with the current one marked, plus Remove from project. A whole run moves together, because its cost counts once: picking one output of 4 moves all 4, and the menu says so. Moving media takes its cost out of the old project’s spend and into the new one, and the run shows in that project’s Jobs. The project’s brief, references, and galleries stay as they were, and Remove from project keeps the media in the Library.",
+      },
     ],
   },
   {

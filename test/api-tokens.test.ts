@@ -366,6 +366,7 @@ describe("token scope", () => {
     "GET /api/generations/:id",
     "POST /api/generations/:id/last-frame",
     "PUT /api/generations/:id/tags",
+    "POST /api/generations/project",
     "GET /api/profiles",
     "GET /api/galleries",
     "GET /api/galleries/:id",

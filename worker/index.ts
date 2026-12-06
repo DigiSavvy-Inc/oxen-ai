@@ -206,6 +206,7 @@ import {
 import { acceptComposerDefaults, acceptComposerDraft } from "./project-draft";
 import { hostFromParams, mergeStudioCost, mergeStudioHost, parseJobParams } from "./job-record";
 import { acceptBasePrompt, acceptJobCost, acceptJobRefs, listProjectJobs, loadProjectSpend } from "./project-jobs";
+import { acceptAssignProjectId, assignGenerationsToProject, projectAssignable } from "./generation-project";
 import { acceptAppliedLooks, acceptLookGroup, acceptLookIds, looksFromParams } from "./looks";
 import {
   createProjectPrompt,
@@ -4117,6 +4118,31 @@ app.post("/api/generations/delete", async (c) => {
     missing: ids.length - rows.length,
     ...result,
   });
+});
+
+// Moves whole runs into a project, or out with projectId null, so their cost counts there (#104).
+app.post("/api/generations/project", async (c) => {
+  const user = await requireUser(c);
+  const body = await c.req
+    .json<{ ids?: unknown; projectId?: unknown; dryRun?: unknown }>()
+    .catch(() => ({ ids: null, projectId: undefined, dryRun: undefined }));
+  const ids = parseBulkDeleteIds(body.ids);
+  if (!ids) {
+    throw new HTTPException(400, { message: `Send 1 to ${BULK_DELETE_MAX_IDS} generation ids` });
+  }
+  const projectId = acceptAssignProjectId(body.projectId);
+  if (projectId === undefined) {
+    throw new HTTPException(400, { message: "projectId must be a project id, or null to remove" });
+  }
+  const profileId = await requestProfile(c, user);
+  if (projectId && !(await projectAssignable(c.env.DB, user.id, profileId, projectId))) {
+    throw new HTTPException(404, { message: "Project not found" });
+  }
+  return c.json(
+    await assignGenerationsToProject(c.env.DB, user.id, profileId, ids, projectId, {
+      dryRun: body.dryRun === true,
+    }),
+  );
 });
 
 app.post("/api/library/cleanup", async (c) => {

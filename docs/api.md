@@ -75,6 +75,7 @@ Generate, read, and organise. Nothing else.
 | GET | `/api/generations`, `/api/generations/:id` |
 | POST | `/api/generations/:id/last-frame` |
 | PUT | `/api/generations/:id/tags` |
+| POST | `/api/generations/project` (assign whole runs to a project, or `null` to remove) |
 | GET | `/api/profiles`, `/api/prompts` |
 | GET | `/api/galleries`, `/api/galleries/:id` |
 | POST | `/api/galleries` (create, or save with `id`) |

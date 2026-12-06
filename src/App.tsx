@@ -211,6 +211,7 @@ import { JOB_PROMPT_MAX } from "../worker/job-record";
 import { DEFAULT_HISTORY_PAGE_SIZE } from "../worker/history-page-size";
 import { DEFAULT_VIDEO_THUMB_SECONDS } from "../worker/video-thumb";
 import { deliveryForRun } from "./lib/model-prompt";
+import { ASSIGN_PROJECT_CHUNK, assignNoticeText, chunkByRun, mergeAssignResults } from "./lib/project-assign";
 import { copyText, PASTE_IMAGE_FORMATS } from "./lib/clipboard";
 import { defaultGalleryHandle } from "../worker/gallery-handle";
 import {
@@ -381,6 +382,8 @@ export default function App() {
   const [jobsLoading, setJobsLoading] = useState(false);
   const [jobsError, setJobsError] = useState<string | null>(null);
   const [jobsNotice, setJobsNotice] = useState<string | null>(null);
+  /** Bumped when Library media moves in or out of a project, so an open Spend view reloads. */
+  const [spendVersion, setSpendVersion] = useState(0);
   const [lookIds, setLookIds] = useState<string[]>([]);
   const [shareName, setShareName] = useState<string | null>(null);
   const [shareLooks, setShareLooks] = useState<StudioLook[]>([]);
@@ -3038,6 +3041,59 @@ export default function App() {
     );
   }
 
+  /**
+   * Add to project (#104): moves the picked outputs' whole runs into a project, or out with null,
+   * 200 ids per request, one request at a time. The selection stays. Resolves to the result line.
+   */
+  /** The ids in requests of 200 at most, each run's ids in one request so no run is counted twice. */
+  function assignChunks(ids: string[]): string[][] {
+    const batchOf = new Map<string, string | null>();
+    for (const row of [...generations, ...libraryItems]) batchOf.set(row.id, row.batchId);
+    return chunkByRun(
+      ids.map((id) => ({ id, batchId: batchOf.get(id) ?? null })),
+      ASSIGN_PROJECT_CHUNK,
+    );
+  }
+
+  /** How many outputs the picked items' whole runs hold, counted by the server, or null on failure. */
+  async function countLibraryRuns(ids: string[]): Promise<number | null> {
+    if (ids.length === 0) return 0;
+    try {
+      const results = [];
+      for (const chunk of assignChunks(ids)) results.push(await api.assignProject(chunk, null, { dryRun: true }));
+      return mergeAssignResults(results).outputs;
+    } catch {
+      return null;
+    }
+  }
+
+  async function assignLibraryProject(ids: string[], projectId: string | null): Promise<string> {
+    if (ids.length === 0) return "Nothing moved.";
+    try {
+      const results = [];
+      for (const chunk of assignChunks(ids)) results.push(await api.assignProject(chunk, projectId));
+      const result = mergeAssignResults(results);
+      const moved = new Set(result.batches);
+      const inRun = (row: Generation) => moved.has(row.batchId || row.id);
+      const touched = new Set<string>(projectId ? [projectId] : []);
+      for (const row of libraryItems) if (inRun(row) && row.projectId) touched.add(row.projectId);
+      setLibraryItems((prev) => prev.map((row) => (inRun(row) ? { ...row, projectId } : row)));
+      setGenerations((prev) => prev.map((row) => (inRun(row) ? { ...row, projectId } : row)));
+      void api
+        .projects()
+        .then((data) => setProjectSummaries(data.projects))
+        .catch(() => {});
+      if (activeProject && touched.has(activeProject.id)) {
+        void loadProjectJobs(activeProject.id);
+        setSpendVersion((value) => value + 1);
+      }
+      const name = projectId ? (projectSummaries.find((project) => project.id === projectId)?.name ?? null) : null;
+      return assignNoticeText(result, name);
+    } catch (err) {
+      return err instanceof Error ? err.message : "Couldn’t move that media.";
+    }
+  }
+
   /** The Delete menu already asked which copies go, so the choice runs without a second prompt. */
   async function deleteMedia(ids: string[], scope: DeleteScope) {
     if (ids.length === 0) return;
@@ -4475,7 +4531,7 @@ export default function App() {
           />
         ) : null}
         {activeProject && projectView === "spend" ? (
-          <ProjectSpend key={activeProject.id} projectId={activeProject.id} />
+          <ProjectSpend key={activeProject.id} projectId={activeProject.id} version={spendVersion} />
         ) : null}
         {activeProject && projectView === "brief" ? (
           <ProjectBrief
@@ -4643,6 +4699,9 @@ export default function App() {
         slotChoices={addSlotChoices}
         onAddToSlot={addItemsToSlot}
         onCreateSlot={createSlotWithItems}
+        projects={projectSummaries}
+        onAssignProject={assignLibraryProject}
+        onCountRuns={countLibraryRuns}
         collections={collectionControls}
         collectionView={collectionNav.view}
         onOpenCollection={collectionNav.onOpen}

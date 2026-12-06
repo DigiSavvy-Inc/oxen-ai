@@ -17,7 +17,7 @@ import {
   isUnfinishedGeneration,
   type GenerationBatch,
 } from "../lib/batches";
-import type { GallerySummary, Generation, LibraryMediaFilter } from "../lib/api";
+import type { GallerySummary, Generation, LibraryMediaFilter, ProjectSummary } from "../lib/api";
 import { brandMarkClass } from "../lib/branding";
 import {
   completedMedia,
@@ -56,6 +56,8 @@ import { DownloadButton } from "./DownloadButton";
 import { DeleteMenu, TrashIcon } from "./DeleteMenu";
 import { HistoryGalleryActions } from "./HistoryGalleryActions";
 import { HistoryGroupBar } from "./HistoryGroupBar";
+import { ProjectAssignMenu } from "./ProjectAssignMenu";
+import { addToProjectLabel } from "../lib/project-assign";
 import { SlotAddActions } from "./SlotAddActions";
 import { ExpandCorners, FullSizeMedia, type FitSlide } from "./FullSizeMedia";
 import { Loader } from "./Loader";
@@ -334,6 +336,9 @@ export function Sidebar({
   slotChoices,
   onAddToSlot,
   onCreateSlot,
+  projects,
+  onAssignProject,
+  onCountRuns,
   collections = null,
   collectionView = null,
   onOpenCollection,
@@ -418,6 +423,12 @@ export function Sidebar({
   slotChoices: SlotChoice[];
   onAddToSlot: (slotId: string, items: SlotAddItem[]) => Promise<SlotAddNotice>;
   onCreateSlot: (name: string, items: SlotAddItem[]) => Promise<SlotAddNotice>;
+  /** The active profile's projects, for Add to project on the selection bars (#104). */
+  projects?: ProjectSummary[];
+  /** Moves whole runs into a project, or out with null; resolves to the result line. */
+  onAssignProject?: (ids: string[], projectId: string | null) => Promise<string>;
+  /** Counts every output in the picked items' runs, so the menu can say a whole run moves. */
+  onCountRuns?: (ids: string[]) => Promise<number | null>;
   /** Collection controls for the Galleries list; null until collections are ready. */
   collections?: CollectionControls | null;
   /** The collection open in the Galleries pane, also the way back from a gallery opened in it. */
@@ -968,6 +979,17 @@ export function Sidebar({
               placement="below"
             />
           ) : null}
+          {projects && onAssignProject ? (
+            <ProjectAssignMenu
+              items={pickedItems}
+              loaded={generations}
+              projects={projects}
+              onAssign={onAssignProject}
+              onCountRuns={onCountRuns}
+              label={addToProjectLabel(livePicked.length)}
+              placement="below"
+            />
+          ) : null}
           {onDelete ? (
             <DeleteMenu
               count={livePicked.length}
@@ -1234,6 +1256,9 @@ export function Sidebar({
                         onAddToSlot={onAddToSlot}
                         onCreateSlot={onCreateSlot}
                         onDelete={onDelete ? deleteIds : undefined}
+                        projects={projects}
+                        onAssignProject={onAssignProject}
+                        onCountRuns={onCountRuns}
                       />
                     </div>
                   ) : null}
