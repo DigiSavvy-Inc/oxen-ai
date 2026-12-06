@@ -305,6 +305,18 @@ function initialLibraryOpen(): boolean {
   }
 }
 
+/** The Builder toggle on the Library and Galleries pages (#117). Remembered per browser; starts off. */
+const PAGE_BUILDER_KEY = "ds-studio-page-builder";
+
+function initialPageBuilder(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.localStorage.getItem(PAGE_BUILDER_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
 function draftFromGalleryItem(item: GalleryItem): GalleryDraftItem {
   const still = item.thumbUrl && galleryPreviewIsImage(item.thumbUrl) ? item.thumbUrl : "";
   return {
@@ -460,6 +472,10 @@ export default function App() {
   const [keepCanvasClear, setKeepCanvasClear] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(initialLibraryOpen);
   const [libraryPane, setLibraryPane] = useState<"history" | "galleries">("history");
+  const [pageBuilder, setPageBuilder] = useState(initialPageBuilder);
+  /** Set by the Builder toggle so the builder slides in then, not each time a page opens. */
+  const [builderSlide, setBuilderSlide] = useState(false);
+  if (builderSlide && !libraryOpen) setBuilderSlide(false);
   const collectionNav = useCollectionView({
     controls: collectionControls,
     paneOpen: libraryOpen && libraryPane === "galleries",
@@ -580,7 +596,7 @@ export default function App() {
   }, []);
 
   function openLibraryPane(pane: "history" | "galleries") {
-    if (libraryOpen && libraryPane === pane) {
+    if (libraryOpen && libraryPane === pane && !projectsOpen && !slotsOpen) {
       closeLibrary();
       return;
     }
@@ -600,7 +616,7 @@ export default function App() {
    * a collection, or the list.
    */
   function toggleGalleryPanel() {
-    if (libraryOpen && libraryPane === "galleries") {
+    if (libraryOpen && libraryPane === "galleries" && !projectsOpen && !slotsOpen) {
       closeLibrary();
       return;
     }
@@ -615,13 +631,23 @@ export default function App() {
   }
   toggleGalleryPanelRef.current = toggleGalleryPanel;
 
+  /**
+   * Desktop, on a page with the builder hidden: Projects and Slots open over the page from the
+   * rail's edge, and closing them returns to the page (#117).
+   */
+  function panelOverPage() {
+    return libraryOpen && !pageBuilder && !window.matchMedia("(max-width: 860px)").matches;
+  }
+
   function openProjectsPane() {
     if (projectsOpen) {
       setProjectsOpen(false);
       return;
     }
-    setLibraryOpen(false);
-    setLibraryPane("history");
+    if (!panelOverPage()) {
+      setLibraryOpen(false);
+      setLibraryPane("history");
+    }
     setShowSettings(false);
     setPeekId(null);
     setSlotsOpen(false);
@@ -633,8 +659,10 @@ export default function App() {
       setSlotsOpen(false);
       return;
     }
-    setLibraryOpen(false);
-    setLibraryPane("history");
+    if (!panelOverPage()) {
+      setLibraryOpen(false);
+      setLibraryPane("history");
+    }
     setProjectsOpen(false);
     setShowSettings(false);
     setPeekId(null);
@@ -1107,6 +1135,14 @@ export default function App() {
   }, [libraryOpen]);
 
   useEffect(() => {
+    try {
+      window.localStorage.setItem(PAGE_BUILDER_KEY, pageBuilder ? "1" : "0");
+    } catch {
+      /* ignore */
+    }
+  }, [pageBuilder]);
+
+  useEffect(() => {
     storePanelPlace(panelPlace);
   }, [panelPlace]);
 
@@ -1150,8 +1186,8 @@ export default function App() {
       if (event.repeat || event.altKey || !(event.metaKey || event.ctrlKey) || !event.shiftKey) return;
       if (event.code === "KeyL") {
         event.preventDefault();
-        // ⌘⇧L toggles the Library page; from the Galleries panel it switches to the page.
-        if (libraryOpen && libraryPane === "history") closeLibrary();
+        // ⌘⇧L toggles the Library page; from the Galleries page it switches to past work.
+        if (libraryOpen && libraryPane === "history" && !projectsOpen && !slotsOpen) closeLibrary();
         else {
           setManagingGallery(false);
           setProjectsOpen(false);
@@ -4453,16 +4489,17 @@ export default function App() {
   }
 
   const galleryPanelOpen = libraryOpen && libraryPane === "galleries";
+  // Projects and Slots can sit over a page (#117), so they are current before it.
   const studioView: StudioView = showSettings
     ? "settings"
-    : galleryPanelOpen
-      ? "galleries"
-      : libraryOpen
-        ? "library"
-        : projectsOpen
-          ? "projects"
-          : slotsOpen
-            ? "slots"
+    : projectsOpen
+      ? "projects"
+      : slotsOpen
+        ? "slots"
+        : galleryPanelOpen
+          ? "galleries"
+          : libraryOpen
+            ? "library"
             : "create";
 
   /** Create does what New did: it closes any open panel and starts new. */
@@ -4513,7 +4550,7 @@ export default function App() {
 
   return (
     <VideoThumbSecondsProvider seconds={settings?.videoThumbSeconds ?? DEFAULT_VIDEO_THUMB_SECONDS}>
-    <div className={`app-shell panel-place-${panelPlace}${libraryOpen ? " library-open" : ""}${libraryOpen && !galleryPanelOpen ? " library-page" : ""}${slotsOpen ? " slots-open" : ""}${peek ? " has-peek" : ""}${galleryTileDrag ? " is-tile-drag" : ""}${galleryPanelOpen && (managingGallery || collectionNav.shown) ? " is-gallery-open" : ""}`}>
+    <div className={`app-shell panel-place-${panelPlace}${libraryOpen ? " library-open library-page" : ""}${libraryOpen && pageBuilder ? " builder-shown" : ""}${builderSlide ? " builder-slide" : ""}${slotsOpen ? " slots-open" : ""}${peek ? " has-peek" : ""}${galleryTileDrag ? " is-tile-drag" : ""}${galleryPanelOpen && (managingGallery || collectionNav.shown) ? " is-gallery-open" : ""}`}>
       <PanelPlaceProvider place={panelPlace} setPlace={setPanelPlace}>
       <IconRail
         logoUrl={branding.logoUrl}
@@ -4738,7 +4775,6 @@ export default function App() {
       ) : null}
       <Sidebar
         providerNames={showProviderNames(providers)}
-        logoUrl={branding.logoUrl}
         generations={libraryItems}
         selectedId={peekId}
         loading={libraryLoading}
@@ -4829,6 +4865,11 @@ export default function App() {
         onPaneChange={chooseLibraryPane}
         attachedCount={staged.length}
         onBackToCreate={closeLibrary}
+        builderShown={pageBuilder}
+        onBuilderToggle={() => {
+          setBuilderSlide(true);
+          setPageBuilder((on) => !on);
+        }}
         detail={
           <div className="library-detail">
             {peek ? (
@@ -4854,14 +4895,6 @@ export default function App() {
           </div>
         }
       />
-      {galleryPanelOpen ? (
-        <button
-          type="button"
-          className="slide-backdrop"
-          aria-label="Close library"
-          onClick={closeLibrary}
-        />
-      ) : null}
       <main className="main">
         <div className="main-column">
           <div className="main-top">

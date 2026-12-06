@@ -19,7 +19,6 @@ import {
   type GenerationBatch,
 } from "../lib/batches";
 import type { GallerySummary, Generation, LibraryMediaFilter, ProjectSummary } from "../lib/api";
-import { brandMarkClass } from "../lib/branding";
 import {
   completedMedia,
   downloadAllMedia,
@@ -271,7 +270,6 @@ function emptyLibraryMessage(
 
 export function Sidebar({
   providerNames,
-  logoUrl,
   generations,
   selectedId,
   loading,
@@ -357,8 +355,9 @@ export function Sidebar({
   detail,
   attachedCount = 0,
   onBackToCreate,
+  builderShown = false,
+  onBuilderToggle,
 }: {
-  logoUrl: string;
   generations: Generation[];
   selectedId: string | null;
   loading?: boolean;
@@ -457,11 +456,16 @@ export function Sidebar({
   attachedCount?: number;
   /** Back to Create with the composer as it is; it does not start new. */
   onBackToCreate?: () => void;
+  /** Desktop: the builder shown beside the page (#117). It shows the attached files itself. */
+  builderShown?: boolean;
+  onBuilderToggle?: () => void;
 }) {
   const pagingKey = `${page}\0${appliedTag}\0${media}`;
   const [pageDraft, setPageDraft] = useState(String(page));
   const pageCommitSkip = useRef(false);
-  const galleriesOpen = pane === "galleries";
+  const galleriesPage = pane === "galleries";
+  /** Create gallery picks from past work, so the Galleries page shows that grid while it is open (#117). */
+  const galleriesOpen = galleriesPage && !createGalleryOpen;
   const [expandKey, setExpandKey] = useState(pagingKey);
   const [expand, setExpand] = useState<GalleryExpandState>(CLOSED_EXPAND);
   const expandRef = useRef(expand);
@@ -1036,39 +1040,39 @@ export function Sidebar({
   }
 
   return (
-    <aside className={`sidebar${galleriesOpen ? "" : " is-page"}`} id="media-library">
+    <aside className="sidebar is-page" id="media-library">
       <div className="sidebar-header">
-        {galleriesOpen ? (
-          <div className="brand">
-            <img className={brandMarkClass(logoUrl)} src={logoUrl} alt="" />
-            <div className="brand-copy">
-              <strong>Library</strong>
-              <span>Galleries</span>
-            </div>
-          </div>
-        ) : (
-          <div className="library-page-title">
-            <h1>Library</h1>
-            {attachedCount > 0 && onBackToCreate ? (
-              <p className="library-attached" role="status">
-                Attached {attachedCount} ·{" "}
-                <button type="button" className="library-back" onClick={onBackToCreate}>
-                  Back to Create
-                </button>
-              </p>
-            ) : null}
-          </div>
-        )}
+        <div className="library-page-title">
+          <h1>{galleriesPage ? "Galleries" : "Library"}</h1>
+          {attachedCount > 0 && onBackToCreate ? (
+            <p className="library-attached" role="status">
+              Attached {attachedCount} ·{" "}
+              <button type="button" className="library-back" onClick={onBackToCreate}>
+                Back to Create
+              </button>
+            </p>
+          ) : null}
+        </div>
         <div className="sidebar-header-actions">
+          {onBuilderToggle ? (
+            <button
+              type="button"
+              className={`ghost-btn page-builder-toggle${builderShown ? " active" : ""}`}
+              aria-pressed={builderShown}
+              onClick={onBuilderToggle}
+            >
+              Builder
+            </button>
+          ) : null}
           <button
             type="button"
-            className={`ghost-btn${galleriesOpen ? " active" : ""}`}
-            aria-pressed={galleriesOpen}
+            className={`ghost-btn${galleriesPage ? " active" : ""}`}
+            aria-pressed={galleriesPage}
             onClick={() => {
               if (createGalleryOpen) onCreateGalleryClose();
               onShowGalleryList?.();
               onManagingGallery(false);
-              onPaneChange(galleriesOpen ? "history" : "galleries");
+              onPaneChange(galleriesPage ? "history" : "galleries");
             }}
           >
             Galleries
@@ -1079,7 +1083,6 @@ export function Sidebar({
             aria-expanded={createGalleryOpen}
             aria-controls="create-gallery"
             onClick={() => {
-              onPaneChange("history");
               onManagingGallery(false);
               onCreateGallery();
             }}

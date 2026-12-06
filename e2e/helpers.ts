@@ -87,8 +87,8 @@ export function library(page: Page) {
 }
 
 /**
- * Opens the Library page (#111). Past work is a page now; its Galleries button switches the same
- * panel to the Galleries slide-over.
+ * Opens the Library page (#111). Past work is a page; its Galleries button switches the same page
+ * to Galleries (#117).
  */
 export async function openLibrary(page: Page) {
   await page.goto("/");

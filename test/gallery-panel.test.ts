@@ -195,8 +195,8 @@ describe("one gallery panel, two ways in", () => {
   it("opens the library panel from the prompt, on what was open last: a gallery, a collection, or the list", () => {
     expect(composer).toContain('aria-controls="media-library"');
     expect(composer).toContain("onClick={() => props.onGalleryToggle?.()}");
-    // Past work is the Library page (#111); the Galleries pane stays the slide-over panel.
-    expect(sidebar).toContain('<aside className={`sidebar${galleriesOpen ? "" : " is-page"}`} id="media-library">');
+    // Past work is the Library page (#111), and Galleries is a page the same way (#117).
+    expect(sidebar).toContain('<aside className="sidebar is-page" id="media-library">');
     expect(app).toContain("onGalleryToggle={toggleGalleryPanel}");
     expect(app).toContain('const galleryPanelOpen = libraryOpen && libraryPane === "galleries";');
     expect(app).toContain("galleryOpen={galleryPanelOpen}");
@@ -208,9 +208,9 @@ describe("one gallery panel, two ways in", () => {
     expect(toggle).toContain("setLibraryOpen(true);");
   });
 
-  it("closes by X, by Escape, and by a click on the scrim", () => {
+  it("closes by X and by Escape; the Galleries page has no scrim", () => {
     expect(sidebar).toContain('aria-label="Close library"\n              onClick={onClose}');
-    expect(app).toMatch(/className="slide-backdrop"\s+aria-label="Close library"\s+onClick=\{closeLibrary\}/);
+    expect(app).not.toMatch(/className="slide-backdrop"\s+aria-label="Close library"/);
     expect(css).toMatch(/\.slide-backdrop\s*\{[^}]*inset:\s*0 0 0 var\(--panel-left\)/);
   });
 

@@ -58,6 +58,42 @@ test("the Library page groups by day, shows a clicked tile in its detail panel, 
   await expect(page.getByRole("combobox", { name: /Describe the shot/ })).toBeVisible();
 });
 
+// #117: Galleries is a page too, and both pages have a Builder toggle that is remembered.
+test("Galleries opens as a page, and Builder shows the builder beside it", async ({ page }) => {
+  await page.goto("/");
+  const nav = page.getByRole("navigation", { name: "Studio" });
+  const prompt = page.getByRole("combobox", { name: /Describe the shot/ });
+  await nav.getByRole("button", { name: "Galleries" }).click();
+  const panel = library(page);
+  await expect(panel.getByRole("heading", { name: "Galleries", level: 1 })).toBeVisible();
+  await expect(nav.getByRole("button", { name: "Galleries" })).toHaveAttribute("aria-current", "page");
+  await expect(prompt).toBeHidden();
+
+  const builder = panel.getByRole("button", { name: "Builder", exact: true });
+  await expect(builder).toHaveAttribute("aria-pressed", "false");
+  await builder.click();
+  await expect(builder).toHaveAttribute("aria-pressed", "true");
+  await expect(prompt).toBeVisible();
+  // The page starts at the builder's edge, so it does not cover the prompt.
+  const promptBox = (await prompt.boundingBox())!;
+  const pageBox = (await panel.boundingBox())!;
+  expect(pageBox.x).toBeGreaterThanOrEqual(promptBox.x + promptBox.width - 1);
+
+  // The choice is remembered, and the Library page uses it too.
+  await page.keyboard.press("ControlOrMeta+Shift+KeyL");
+  await expect(panel.getByRole("heading", { name: "Library", level: 1 })).toBeVisible();
+  await expect(panel.getByRole("button", { name: "Builder", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(prompt).toBeVisible();
+  await panel.getByRole("button", { name: "Builder", exact: true }).click();
+  await expect(prompt).toBeHidden();
+
+  // Esc closes the page and returns to Create, where the builder always shows and there is no toggle.
+  await page.keyboard.press("Escape");
+  await expect(nav.getByRole("button", { name: "Create" })).toHaveAttribute("aria-current", "page");
+  await expect(prompt).toBeVisible();
+  await expect(page.getByRole("button", { name: "Builder", exact: true })).toBeHidden();
+});
+
 test("Help sits in the rail and opens the docs", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("navigation", { name: "Studio" }).getByRole("button", { name: "Help" }).click();
