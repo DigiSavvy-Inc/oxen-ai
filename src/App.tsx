@@ -473,9 +473,8 @@ export default function App() {
   const [libraryOpen, setLibraryOpen] = useState(initialLibraryOpen);
   const [libraryPane, setLibraryPane] = useState<"history" | "galleries">("history");
   const [pageBuilder, setPageBuilder] = useState(initialPageBuilder);
-  /** Set by the Builder toggle so the builder slides in then, not each time a page opens. */
+  /** Set by the Builder toggle so the builder slides in; it only applies while a page is open. */
   const [builderSlide, setBuilderSlide] = useState(false);
-  if (builderSlide && !libraryOpen) setBuilderSlide(false);
   const collectionNav = useCollectionView({
     controls: collectionControls,
     paneOpen: libraryOpen && libraryPane === "galleries",
@@ -4550,7 +4549,7 @@ export default function App() {
 
   return (
     <VideoThumbSecondsProvider seconds={settings?.videoThumbSeconds ?? DEFAULT_VIDEO_THUMB_SECONDS}>
-    <div className={`app-shell panel-place-${panelPlace}${libraryOpen ? " library-open library-page" : ""}${libraryOpen && pageBuilder ? " builder-shown" : ""}${builderSlide ? " builder-slide" : ""}${slotsOpen ? " slots-open" : ""}${peek ? " has-peek" : ""}${galleryTileDrag ? " is-tile-drag" : ""}${galleryPanelOpen && (managingGallery || collectionNav.shown) ? " is-gallery-open" : ""}`}>
+    <div className={`app-shell panel-place-${panelPlace}${libraryOpen ? " library-open library-page" : ""}${libraryOpen && pageBuilder ? " builder-shown" : ""}${builderSlide && libraryOpen ? " builder-slide" : ""}${slotsOpen ? " slots-open" : ""}${peek ? " has-peek" : ""}${galleryTileDrag ? " is-tile-drag" : ""}${galleryPanelOpen && (managingGallery || collectionNav.shown) ? " is-gallery-open" : ""}`}>
       <PanelPlaceProvider place={panelPlace} setPlace={setPanelPlace}>
       <IconRail
         logoUrl={branding.logoUrl}
