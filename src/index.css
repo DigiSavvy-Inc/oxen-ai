@@ -2670,11 +2670,6 @@ button.history-expand-preview {
     font-size: 22px;
   }
 
-  .app-shell.library-open .help-fab {
-    left: max(16px, env(safe-area-inset-left));
-    bottom: calc(58px + env(safe-area-inset-bottom));
-  }
-
   .tag-filter-input {
     font-size: 16px;
     min-height: 42px;
@@ -6109,6 +6104,7 @@ select.attach-role {
   z-index: 50;
 }
 
+/* The sign-in page's Help button. In Studio, Help sits in the rail and the phone header. */
 .help-fab {
   position: fixed;
   z-index: 45;
@@ -6116,9 +6112,6 @@ select.attach-role {
   bottom: max(16px, env(safe-area-inset-bottom));
   width: 36px;
   height: 36px;
-  transition:
-    left var(--motion-large-duration) var(--motion-large-easing),
-    bottom var(--motion-large-duration) var(--motion-large-easing);
   border-radius: 999px;
   border: 1px solid var(--border-strong);
   background: #fff;
@@ -6133,16 +6126,6 @@ select.attach-role {
 .help-fab:hover,
 .help-fab:focus-visible {
   background: var(--bg-active);
-}
-
-@media (min-width: 861px) {
-  .app-shell.panel-place-left.library-open .help-fab {
-    left: calc(var(--slide-width) + 12px);
-  }
-
-  .app-shell.panel-place-bottom.library-open .help-fab {
-    bottom: calc(min(72dvh, 760px) + 16px);
-  }
 }
 
 .help-backdrop {
@@ -6453,7 +6436,6 @@ select.attach-role {
 @media (prefers-reduced-motion: reduce) {
   .main,
   .sidebar,
-  .help-fab,
   .library-peek,
   .project-slide,
   .modal-backdrop.is-drawer .settings-modal {
@@ -9400,10 +9382,6 @@ select.attach-role {
     display: none;
   }
 
-  .help-fab {
-    left: calc(var(--panel-left) + 16px);
-  }
-
   .gallery-audio-pop {
     left: calc(var(--panel-left) + 16px);
   }
@@ -9423,13 +9401,17 @@ select.attach-role {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: var(--space-xxs);
+    /* Exactly --tab-bar-space tall, border included, so panels that end at that inset meet it. */
+    box-sizing: border-box;
+    height: var(--tab-bar-space);
+    align-items: center;
     padding: 0 var(--space-xs) env(safe-area-inset-bottom);
     background: var(--neutral-1);
     border-top: 1px solid var(--border);
   }
 
   .phone-tab {
-    margin: var(--space-xxs) 0;
+    margin: 0;
     min-height: calc(var(--tab-bar-height) - var(--space-xs));
   }
 
@@ -9461,14 +9443,6 @@ select.attach-role {
     bottom: var(--tab-bar-space);
     height: auto;
     max-height: none;
-  }
-
-  .help-fab {
-    bottom: calc(var(--tab-bar-space) + 16px);
-  }
-
-  .app-shell.library-open .help-fab {
-    bottom: calc(var(--tab-bar-space) + 58px);
   }
 
   .studio-notice {
@@ -9761,6 +9735,373 @@ select.attach-role {
 
   .modal-backdrop.is-drawer {
     top: 0;
+  }
+}
+
+/* Redesign 4/4 (#111): the Library page, the phone's Shot settings sheet, and the Help button. */
+
+/* Library page: past work right of the rail, the day-grouped grid, and a detail panel. The
+   Galleries pane keeps the slide-over above. */
+.library-page-title {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-xxs) var(--space-s);
+  min-width: 0;
+}
+
+.library-page-title h1 {
+  margin: 0;
+  font-size: var(--size-l);
+  line-height: var(--line-l);
+  letter-spacing: var(--letter-spacing-l);
+  font-weight: var(--weight-ui-heavy);
+}
+
+.library-attached {
+  margin: 0;
+  font-size: var(--size-xs);
+  line-height: var(--line-xs);
+  color: var(--text-muted);
+}
+
+.library-back {
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--accent);
+  font-weight: var(--weight-ui-medium);
+  text-decoration: underline;
+}
+
+.library-back:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.library-page-body,
+.library-page-main {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+.history-day + .history-day {
+  margin-top: var(--space-m);
+}
+
+.history-day-head {
+  margin: 0 0 var(--space-xs);
+  font-size: var(--size-xxs);
+  line-height: var(--line-xxs);
+  font-weight: var(--weight-ui-heavy);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+/* An opened set spans the row under its tile; dense flow refills that tile's row. */
+.sidebar.is-page .history-grid {
+  grid-auto-flow: row dense;
+}
+
+/* The page is not a docked panel, so it has no dock control and does not slide. */
+.sidebar.is-page {
+  transition: none;
+}
+
+.sidebar.is-page .panel-place {
+  display: none;
+}
+
+.library-peek-cost {
+  display: block;
+  font-size: var(--size-xs);
+  color: var(--text-muted);
+}
+
+.library-detail-empty {
+  margin: var(--space-l);
+  color: var(--text-muted);
+  font-size: var(--size-s);
+}
+
+@media (min-width: 861px) {
+  .app-shell.library-page.library-open .sidebar.is-page {
+    inset: 0 var(--app-gutter) 0 calc(var(--app-gutter) + var(--rail-width));
+    width: auto;
+    height: auto;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    transform: none;
+    box-shadow: none;
+    transition: none;
+  }
+
+  /* The builder is hidden while the page is open. */
+  .app-shell.library-page .main {
+    visibility: hidden;
+  }
+
+  .sidebar.is-page .sidebar-header {
+    padding: var(--space-m) var(--space-l) var(--space-s);
+    border-bottom: 0;
+  }
+
+  /* Header row: the tag filter as the search box, then the media-type switch. */
+  .sidebar.is-page .tag-filter {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-xs);
+    padding: 0 var(--space-l) var(--space-s);
+  }
+
+  .sidebar.is-page .tag-filter-input {
+    order: -1;
+    width: min(320px, 100%);
+  }
+
+  .sidebar.is-page .tag-filter > .tag-preview,
+  .sidebar.is-page .tag-filter > .tag-preview-empty {
+    flex: 1 0 100%;
+  }
+
+  .sidebar.is-page .history-bulk {
+    padding-inline: var(--space-l);
+  }
+
+  .sidebar.is-page .library-page-body {
+    flex-direction: row;
+  }
+
+  .sidebar.is-page .history {
+    padding: var(--space-xs) var(--space-l) var(--space-l);
+  }
+
+  .sidebar.is-page .history-grid {
+    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+    gap: var(--space-xs);
+  }
+
+  .sidebar.is-page .history-expand {
+    max-width: 640px;
+  }
+
+  .library-detail {
+    display: flex;
+    flex-direction: column;
+    flex: 0 0 auto;
+    width: clamp(320px, 28vw, 380px);
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border-left: 1px solid var(--border);
+    background: var(--neutral-1);
+  }
+
+  /* The peek's content, standing in the panel rather than sliding over the page. */
+  .app-shell .sidebar.is-page .library-peek {
+    position: static;
+    inset: auto;
+    flex: 1 0 auto;
+    width: auto;
+    height: auto;
+    max-height: none;
+    margin: 0;
+    padding-bottom: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    overflow: visible;
+    animation: none;
+  }
+}
+
+@media (max-width: 860px) {
+  /* No transform, so the phone peek inside the page is fixed to the screen, above the tab bar. */
+  .app-shell.library-page.library-open .sidebar.is-page {
+    transform: none;
+  }
+
+  .library-page-title h1 {
+    font-size: var(--size-m);
+    line-height: var(--line-m);
+  }
+
+  .library-back {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+
+  .sidebar.is-page .history-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .sidebar.is-page .sidebar-header-actions .ghost-btn,
+  .sidebar.is-page .history-kind .ghost-btn {
+    min-height: 44px;
+  }
+
+  /* No side panel on the phone: a tap opens the full-screen peek. */
+  .library-detail {
+    display: contents;
+  }
+
+  .library-detail-empty {
+    display: none;
+  }
+}
+
+/* Shot settings: on a phone the Settings block is one summary row that opens it as a sheet. */
+.builder-settings-summary,
+.builder-sheet-head,
+.builder-sheet-scrim {
+  display: none;
+}
+
+@media (max-width: 860px) {
+  .builder-settings-summary {
+    display: flex;
+    align-items: center;
+    gap: var(--space-xs);
+    width: calc(100% - 20px);
+    min-height: 44px;
+    margin: var(--space-xs) 10px 0;
+    padding: 0 var(--space-s);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-s);
+    background: var(--neutral-1);
+    color: var(--text);
+    font-size: var(--size-s);
+    text-align: left;
+  }
+
+  .builder-settings-summary.needs-attention {
+    border-color: var(--warning);
+  }
+
+  .builder-settings-summary:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .builder-settings-summary-text {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .builder-settings-summary-alert {
+    flex: none;
+    padding: 2px var(--space-xs);
+    border-radius: var(--radius-full);
+    background: color-mix(in srgb, var(--warning) 14%, var(--neutral-1));
+    color: var(--warning);
+    font-size: var(--size-xs);
+    font-weight: var(--weight-ui-medium);
+  }
+
+  .builder-settings:not(.is-sheet-open) {
+    display: none;
+  }
+
+  /* Above the scrim and the tab bar, with no filter that would hold the sheet inside the card. */
+  .composer:has(.builder-settings.is-sheet-open) {
+    z-index: 54;
+    backdrop-filter: none;
+  }
+
+  .builder-sheet-scrim {
+    display: block;
+    position: fixed;
+    z-index: 1;
+    inset: 0;
+    padding: 0;
+    border: 0;
+    background: color-mix(in srgb, var(--neutral-10) 28%, transparent);
+  }
+
+  .builder-settings.is-sheet-open {
+    position: fixed;
+    z-index: 2;
+    left: 0;
+    right: 0;
+    bottom: var(--tab-bar-space);
+    max-height: calc(100dvh - var(--tab-bar-space) - var(--space-xl));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 0 var(--space-m) var(--space-m);
+    border-top: 1px solid var(--border);
+    border-radius: var(--radius-l) var(--radius-l) 0 0;
+    background: var(--neutral-1);
+    box-shadow: var(--shadow-l);
+  }
+
+  /* Focus lands on the sheet itself when it opens; its controls keep their own rings. */
+  .builder-settings.is-sheet-open:focus {
+    outline: none;
+  }
+
+  .builder-settings.is-sheet-open > .builder-label {
+    display: none;
+  }
+
+  .builder-settings.is-sheet-open .builder-sheet-head {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-xs);
+    padding: var(--space-s) 0 var(--space-xs);
+    background: var(--neutral-1);
+  }
+
+  .builder-sheet-head h2 {
+    margin: 0;
+    font-size: var(--size-m);
+    line-height: var(--line-m);
+    font-weight: var(--weight-ui-heavy);
+  }
+
+  .builder-sheet-head .ghost-btn,
+  .builder-settings.is-sheet-open .mode-chip,
+  .builder-settings.is-sheet-open .select,
+  .builder-settings.is-sheet-open .field,
+  .builder-settings.is-sheet-open .builder-advanced > summary {
+    min-height: 44px;
+  }
+
+  .builder-settings.is-sheet-open .builder-advanced > summary {
+    display: flex;
+    align-items: center;
+  }
+}
+
+/* Help: an icon above Settings in the rail, and beside the avatar in the phone header. */
+.main-top-help {
+  flex: none;
+}
+
+.main-top-help:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (max-width: 860px) {
+  .main-top-help {
+    width: 44px;
+    height: 44px;
   }
 }
 

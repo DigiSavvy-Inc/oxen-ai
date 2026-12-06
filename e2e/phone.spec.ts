@@ -23,9 +23,59 @@ test("on a phone the library fills the screen and closes", async ({ page }) => {
   const close = panel.getByRole("button", { name: "Close library" });
   await expect(close).toBeVisible();
   await expectFullScreen(page, panel);
+  // The Library page on a phone: its title, and Galleries from its header, since Galleries has no tab.
+  await expect(panel.getByRole("heading", { name: "Library", level: 1 })).toBeVisible();
+  await expect(panel.getByRole("button", { name: "Galleries", exact: true })).toBeVisible();
+  // A tap opens the full-screen peek above the tab bar; Esc closes it and leaves the page open.
+  await panel.getByRole("button", { name: "Open image" }).first().click();
+  const peek = page.getByRole("complementary", { name: "Library item" });
+  await expectFullScreen(page, peek);
+  const tabBar = (await page.getByRole("navigation", { name: "Studio" }).boundingBox())!;
+  const peekBox = (await peek.boundingBox())!;
+  expect(peekBox.y + peekBox.height).toBeLessThanOrEqual(tabBar.y + 0.5);
+  await page.keyboard.press("Escape");
+  await expect(peek).toBeHidden();
+  await expect(close).toBeVisible();
   await close.click();
   await expect(close).toBeHidden();
   await expect(page.getByRole("combobox", { name: /Describe the shot/ })).toBeVisible();
+});
+
+// #111: the builder's Settings block is one summary row; it opens the same block as a sheet.
+test("on a phone Settings is one row that opens the Shot settings sheet, and Esc puts focus back", async ({ page }) => {
+  await page.goto("/");
+  const summary = page.locator(".builder-settings-summary");
+  await expect(summary).toBeVisible();
+  await expect(summary).toHaveAttribute("aria-expanded", "false");
+  await expect(page.locator("#builder-settings")).toBeHidden();
+
+  await summary.click();
+  const sheet = page.getByRole("dialog", { name: "Shot settings" });
+  await expect(sheet).toBeVisible();
+  await expect(summary).toHaveAttribute("aria-expanded", "true");
+  await expect(sheet.getByRole("button", { name: "Model" })).toBeVisible();
+  await expect(sheet).toBeFocused();
+  const tabBar = (await page.getByRole("navigation", { name: "Studio" }).boundingBox())!;
+  const box = (await sheet.boundingBox())!;
+  expect(box.y + box.height).toBeLessThanOrEqual(tabBar.y + 0.5);
+
+  await page.keyboard.press("Escape");
+  await expect(sheet).toBeHidden();
+  await expect(summary).toBeFocused();
+
+  await summary.click();
+  await page.getByRole("dialog", { name: "Shot settings" }).getByRole("button", { name: "Done" }).click();
+  await expect(page.getByRole("dialog", { name: "Shot settings" })).toBeHidden();
+});
+
+test("on a phone Help sits beside the avatar in the header", async ({ page }) => {
+  await page.goto("/");
+  const help = page.getByRole("button", { name: "Help" });
+  await expect(help).toBeVisible();
+  const box = (await help.boundingBox())!;
+  expect(box.height).toBeGreaterThanOrEqual(44);
+  await help.click();
+  await expect(page.getByRole("dialog", { name: "Docs" })).toBeVisible();
 });
 
 test("on a phone slots fill the screen, open, and close", async ({ page }) => {

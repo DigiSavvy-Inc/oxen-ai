@@ -86,10 +86,15 @@ export function library(page: Page) {
   return page.getByRole("complementary").filter({ has: page.getByRole("button", { name: "Close library" }) });
 }
 
+/**
+ * Opens the Library page (#111). Past work is a page now; its Galleries button switches the same
+ * panel to the Galleries slide-over.
+ */
 export async function openLibrary(page: Page) {
   await page.goto("/");
   await studioNav(page).getByRole("button", { name: "Library" }).click();
   const panel = library(page);
+  await expect(panel.getByRole("heading", { name: "Library", level: 1 })).toBeVisible();
   await expect(panel.getByRole("button", { name: "Galleries", exact: true })).toBeVisible();
   return panel;
 }

@@ -29,6 +29,38 @@ test("the library opens and closes from the button and from the keyboard", async
   await expect(close).toBeHidden();
 });
 
+// #111: past work is a page right of the rail; the builder is hidden while it is open.
+test("the Library page groups by day, shows a clicked tile in its detail panel, and Esc returns to Create", async ({ page }) => {
+  await page.goto("/");
+  const nav = page.getByRole("navigation", { name: "Studio" });
+  await nav.getByRole("button", { name: "Library" }).click();
+  const panel = library(page);
+  await expect(panel.getByRole("heading", { name: "Library", level: 1 })).toBeVisible();
+  await expect(nav.getByRole("button", { name: "Library" })).toHaveAttribute("aria-current", "page");
+  await expect(panel.getByRole("heading", { name: "Today", level: 2 })).toBeVisible();
+  await expect(page.getByRole("combobox", { name: /Describe the shot/ })).toBeHidden();
+  await expect(panel.getByText("Pick something to see its details.")).toBeVisible();
+
+  await panel.getByRole("button", { name: "Open image" }).first().click();
+  const detail = panel.getByRole("complementary", { name: "Library item" });
+  await expect(detail.getByRole("button", { name: "Extend" })).toBeDisabled();
+  await expect(detail.getByRole("button", { name: "Edit" })).toBeDisabled();
+  await expect(detail.getByRole("textbox", { name: "Add tag" })).toBeVisible();
+
+  await page.keyboard.press("Escape");
+  await expect(panel.getByRole("button", { name: "Close library" })).toBeHidden();
+  await expect(nav.getByRole("button", { name: "Create" })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("combobox", { name: /Describe the shot/ })).toBeVisible();
+});
+
+test("Help sits in the rail and opens the docs", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("navigation", { name: "Studio" }).getByRole("button", { name: "Help" }).click();
+  await expect(page.getByRole("dialog", { name: "Docs" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: "Docs" })).toBeHidden();
+});
+
 test("settings opens", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("navigation", { name: "Studio" }).getByRole("button", { name: "Settings" }).click();
