@@ -322,7 +322,7 @@ export const DOC_ARTICLES: DocArticle[] = [
       },
       {
         type: "p",
-        text: "Settings → Library sets how many groups appear on a page: 12, 24, 36, 48, or 96. The default is 36. A gallery card shows that same number of items. A group of variations counts as one item. Older work is on later pages. Type a page number in the pager and press Enter to jump there. Download page saves the current page when there is more than one.",
+        text: "Settings → Library sets how many groups load at a time: 12, 24, 36, 48, or 96. The default is 36. A gallery card shows that same number of items. A group of variations counts as one item. Older work loads as you scroll toward the end of the Library, and That’s everything marks the end. Select loaded ticks every tile loaded so far, and Download loaded saves them while older work is still to load.",
       },
       {
         type: "p",

@@ -999,7 +999,7 @@ describe("in-gallery version expand", () => {
     expect(sidebar).toContain('className="history"');
     expect(sidebar).not.toContain("is-gallery-source");
     expect(sidebar).toContain('aria-label="Media type"');
-    expect(sidebar).toContain("Select page");
+    expect(sidebar).toContain("Select loaded");
     expect(sidebar).toContain("history-expand-versions");
     expect(sidebar).toContain(
       'className={`history-tile${selected ? " active" : ""}${expanded ? " is-open" : ""}${inGallery ? " is-gallery" : ""}${batchPicked ? " is-picked" : ""}`}',
@@ -1117,11 +1117,12 @@ describe("library history layout", () => {
     expect(sidebar).toContain('className="history"');
     expect(sidebar).not.toContain("is-gallery-source");
     expect(sidebar).toContain('aria-label="Media type"');
-    expect(sidebar).toContain("Select page");
+    expect(sidebar).toContain("Select loaded");
     expect(sidebar).toContain('className="history-grid"');
-    expect(sidebar).toContain('className="history-pager"');
-    expect(sidebar).toContain("of {pageCount}");
-    expect(sidebar).toContain("history-page-input");
+    // Continuous loading replaced the pager (#116).
+    expect(sidebar).not.toContain('className="history-pager"');
+    expect(sidebar).not.toContain("history-page-input");
+    expect(sidebar).toContain("new IntersectionObserver(");
     expect(sidebar).not.toContain("history history-grid");
     expect(sidebar).toContain("history-tile-square");
     expect(css).toMatch(/\.history-grid\s*\{[^}]*display:\s*grid/);
@@ -1227,9 +1228,6 @@ describe("library history layout", () => {
       appliedTag: "",
       allTags: [] as string[],
       onTagInput: () => {},
-      page: 1,
-      pageCount: 1,
-      onPage: () => {},
     };
     const open = renderToStaticMarkup(createElement(Sidebar, { ...shared, createGalleryOpen: true }));
     expect(open).toContain("Create gallery");
@@ -1279,7 +1277,7 @@ describe("library history layout", () => {
     expect(videos).toContain('aria-checked="true"');
     expect(videos).toContain("Videos");
     expect(videos).toContain('aria-label="Select video"');
-    expect(videos).toContain("Select page");
+    expect(videos).toContain("Select loaded");
   });
 });
 
