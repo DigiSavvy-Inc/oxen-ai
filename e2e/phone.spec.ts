@@ -27,9 +27,11 @@ test("on a phone the library fills the screen and closes", async ({ page }) => {
   await expect(panel.getByRole("heading", { name: "Library", level: 1 })).toBeVisible();
   await expect(panel.getByRole("button", { name: "Galleries", exact: true })).toBeVisible();
   // A tap opens the full-screen peek above the tab bar; Esc closes it and leaves the page open.
+  // The phone keeps this: a single output opens the peek, not the desktop stage (#115).
   await panel.getByRole("button", { name: "Open image" }).first().click();
   const peek = page.getByRole("complementary", { name: "Library item" });
   await expectFullScreen(page, peek);
+  await expect(panel.getByRole("button", { name: "Collapse image" })).toHaveCount(0);
   const tabBar = (await page.getByRole("navigation", { name: "Studio" }).boundingBox())!;
   const peekBox = (await peek.boundingBox())!;
   expect(peekBox.y + peekBox.height).toBeLessThanOrEqual(tabBar.y + 0.5);
