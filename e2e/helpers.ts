@@ -57,13 +57,21 @@ export async function slotNamed(page: Page, name: string): Promise<SlotState> {
   return slot!;
 }
 
+/**
+ * The Studio navigation: the icon rail on desktop, the bottom tab bar on a phone.
+ * Both carry aria-label "Studio"; only the one for the current viewport is rendered visibly.
+ */
+export function studioNav(page: Page) {
+  return page.getByRole("navigation", { name: "Studio" });
+}
+
 export function slotsPanel(page: Page) {
   return page.getByRole("complementary", { name: "Slots" });
 }
 
 export async function openSlots(page: Page) {
   await page.goto("/");
-  await page.getByRole("navigation", { name: "Studio" }).getByRole("button", { name: "Slots" }).click();
+  await studioNav(page).getByRole("button", { name: "Slots" }).click();
   const panel = slotsPanel(page);
   await expect(panel.getByRole("textbox", { name: "New slot name" })).toBeVisible();
   return panel;
@@ -80,7 +88,7 @@ export function library(page: Page) {
 
 export async function openLibrary(page: Page) {
   await page.goto("/");
-  await page.getByRole("navigation", { name: "Studio" }).getByRole("button", { name: "Library" }).click();
+  await studioNav(page).getByRole("button", { name: "Library" }).click();
   const panel = library(page);
   await expect(panel.getByRole("button", { name: "Galleries", exact: true })).toBeVisible();
   return panel;

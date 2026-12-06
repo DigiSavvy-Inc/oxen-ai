@@ -1503,17 +1503,23 @@ describe("app column", () => {
     expect(css).toContain("--app-max: 1440px");
     expect(css).toContain("--app-gutter:");
     expect(css).toContain("--panel-width: min(720px, 52vw)");
-    expect(css).toContain("--slide-width: min(100vw, calc(var(--app-gutter) + var(--panel-width)))");
+    // Left-docked panels and the scrim start right of the desktop rail; a phone has no rail.
+    expect(css).toContain("--rail-width: 76px");
+    expect(css).toMatch(/@media \(max-width: 860px\) \{\s*:root \{[^}]*--rail-width:\s*0px/);
+    expect(css).toContain("--panel-left: calc(var(--app-gutter) + var(--rail-width))");
+    expect(css).toContain("--slide-width: min(100vw, calc(var(--panel-left) + var(--panel-width)))");
+    expect(css).toContain("--slide-panel: calc(var(--slide-width) - var(--panel-left))");
     expect(css).toMatch(/\.app-shell\s*\{[^}]*max-width:\s*var\(--app-max\)/);
-    expect(css).toMatch(/\.sidebar\s*\{[^}]*inset:\s*52px auto 0 0/);
-    expect(css).toMatch(/\.sidebar\s*\{[^}]*width:\s*var\(--slide-width\)/);
-    expect(css).toMatch(/\.sidebar\s*\{[^}]*transform:\s*translateX\(calc\(-100% - 24px\)\)/);
-    expect(css).toMatch(/\.library-peek\s*\{[^}]*inset:\s*52px auto 0 0/);
-    expect(css).toMatch(/\.library-peek\s*\{[^}]*width:\s*var\(--slide-width\)/);
-    expect(css).toMatch(/\.project-slide\s*\{[^}]*inset:\s*52px auto 0 0/);
-    expect(css).toMatch(/\.project-slide\s*\{[^}]*width:\s*var\(--slide-width\)/);
-    expect(css).toMatch(/\.project-slide\s*\{[^}]*transform:\s*translateX\(calc\(-100% - 24px\)\)/);
-    expect(css).toMatch(/\.slide-backdrop\s*\{[^}]*inset:\s*52px 0 0 0/);
+    expect(css).toMatch(/\.app-shell\s*\{[^}]*padding-left:\s*var\(--rail-width\)/);
+    expect(css).toMatch(/\.sidebar\s*\{[^}]*inset:\s*52px auto 0 var\(--panel-left\)/);
+    expect(css).toMatch(/\.sidebar\s*\{[^}]*width:\s*var\(--slide-panel\)/);
+    expect(css).toMatch(/\.sidebar\s*\{[^}]*transform:\s*translateX\(calc\(-100% - var\(--panel-left\) - 24px\)\)/);
+    expect(css).toMatch(/\.library-peek\s*\{[^}]*inset:\s*52px auto 0 var\(--panel-left\)/);
+    expect(css).toMatch(/\.library-peek\s*\{[^}]*width:\s*var\(--slide-panel\)/);
+    expect(css).toMatch(/\.project-slide\s*\{[^}]*inset:\s*52px auto 0 var\(--panel-left\)/);
+    expect(css).toMatch(/\.project-slide\s*\{[^}]*width:\s*var\(--slide-panel\)/);
+    expect(css).toMatch(/\.project-slide\s*\{[^}]*transform:\s*translateX\(calc\(-100% - var\(--panel-left\) - 24px\)\)/);
+    expect(css).toMatch(/\.slide-backdrop\s*\{[^}]*inset:\s*0 0 0 var\(--panel-left\)/);
     expect(css).toContain(".app-shell.panel-place-right .sidebar");
     expect(css).toContain(".app-shell.panel-place-bottom .library-peek");
     expect(css).not.toContain(".gallery-drawer");
@@ -1541,28 +1547,45 @@ describe("phone projects panel", () => {
 });
 
 describe("account profile switch", () => {
-  it("keeps profile switching in the account menu and opens the phone library over the nav", () => {
+  it("keeps profile switching in the account menu and opens the phone library from the tab bar", () => {
     const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
     const menu = readFileSync(new URL("../src/components/AccountMenu.tsx", import.meta.url), "utf8");
-    const phone = readFileSync(new URL("../src/components/PhoneNav.tsx", import.meta.url), "utf8");
+    const phone = readFileSync(new URL("../src/components/PhoneTabBar.tsx", import.meta.url), "utf8");
     const profiles = readFileSync(new URL("../src/components/ProfileSwitch.tsx", import.meta.url), "utf8");
     const css = readFileSync(new URL("../src/index.css", import.meta.url), "utf8");
-    expect(app).toContain("nav-phone-hide");
-    expect(app).toContain("<PhoneNav");
+    expect(app).toContain("<PhoneTabBar");
+    expect(app).toContain("<IconRail");
+    expect(app).not.toContain("main-top-nav");
     expect(app).not.toContain("<ProfileSwitch");
     expect(menu).toContain("<ProfileSwitch");
     expect(menu).not.toContain("onOpenLibrary");
     expect(menu).not.toContain("account-menu-phone");
-    expect(phone).toContain("Library");
-    expect(phone).toContain("Projects");
-    expect(phone).toContain("Galleries");
-    expect(phone).toContain('aria-label="Library, projects, slots, and galleries"');
-    expect(phone).toContain("Slots");
+    // Four tabs; Galleries opens from inside Library on a phone.
+    expect(phone).toContain('<nav className="phone-tab-bar" aria-label="Studio">');
+    for (const name of ["Create", "Library", "Projects", "Slots"]) expect(phone).toContain(`<span>${name}</span>`);
+    expect(phone).not.toContain("Galleries");
+    // Create always starts new, from the composer or from an open panel, as New did.
+    const create = app.slice(app.indexOf("function openCreate()"), app.indexOf("function toggleSettings()"));
+    expect(create).toContain("startNew();");
+    expect(create).not.toContain("return;");
+    // With a gallery open on the phone, Library is still the current, expanded tab.
+    expect(phone).toContain('current === "galleries" ? "library" : current');
+    expect(app).toMatch(/<PhoneTabBar[\s\S]*?libraryOpen=\{libraryOpen\}/);
     expect(profiles).toContain("Switch profile");
     expect(profiles).not.toContain("profile-switch-btn");
-    expect(css).toMatch(/\.phone-nav\s*\{[^}]*display:\s*none/);
-    expect(css).toMatch(/\.main-top-nav \.nav-phone-hide/);
-    expect(css).toMatch(/\.phone-nav-drawer\s*\{[^}]*left:\s*0/);
+    // The desktop rail also has a profile switch icon under the avatar, opening the same switcher.
+    const rail = readFileSync(new URL("../src/components/IconRail.tsx", import.meta.url), "utf8");
+    expect(rail).toContain("<RailProfileMenu");
+    expect(rail).toContain("<ProfileSwitch");
+    expect(rail).toMatch(/aria-label=\{`Switch profile/);
+    expect(css).toMatch(/\.icon-rail,\s*\n\.phone-tab-bar\s*\{[^}]*display:\s*none/);
+    expect(css).toMatch(/\.phone-tab-bar\s*\{[^}]*position:\s*fixed;[^}]*bottom:\s*0/);
+    expect(css).toMatch(/\.phone-tab\s*\{[^}]*min-height:\s*calc\(var\(--tab-bar-height\) - var\(--space-xs\)\)/);
+    // The tab bar never covers the prompt, a panel, or a notice.
+    expect(css).toMatch(/\.composer\s*\{\s*padding-bottom:\s*calc\(var\(--tab-bar-space\)/);
+    // Settings is a drawer like the panels; any other modal covers the tab bar instead.
+    expect(css).toMatch(/\.sidebar,\s*\n\s*\.project-slide,\s*\n\s*\.modal-backdrop\.is-drawer\s*\{\s*bottom:\s*var\(--tab-bar-space\)/);
+    expect(css).toMatch(/\.modal-backdrop:not\(\.is-drawer\)\s*\{\s*z-index:\s*54/);
     expect(css).toMatch(
       /@media \(max-width: 860px\) \{[\s\S]*?\.main-top\s*\{[^}]*position:\s*sticky;[^}]*top:\s*0/,
     );
@@ -1581,7 +1604,10 @@ describe("nav shortcuts", () => {
     expect(app).toContain('event.code === "KeyG"');
     expect(app).toContain('event.code === "Comma"');
     expect(app).toContain("galleryChordTaken(event)");
-    expect(app).toContain("Meta+Shift+L");
+    const rail = readFileSync(new URL("../src/components/IconRail.tsx", import.meta.url), "utf8");
+    expect(rail).toContain('aria-keyshortcuts="Meta+Shift+L"');
+    expect(rail).toContain('aria-keyshortcuts="Meta+Shift+G"');
+    expect(rail).toContain('aria-keyshortcuts="Meta+Shift+Comma"');
     expect(composer).toContain("Meta+Shift+G");
     expect(menu).toContain("Meta+Shift+Comma");
     expect(menu).toContain("menu-shortcut");

@@ -210,7 +210,7 @@ describe("one gallery panel, two ways in", () => {
   it("closes by X, by Escape, and by a click on the scrim", () => {
     expect(sidebar).toContain('aria-label="Close library"\n              onClick={onClose}');
     expect(app).toMatch(/className="slide-backdrop"\s+aria-label="Close library"\s+onClick=\{closeLibrary\}/);
-    expect(css).toMatch(/\.slide-backdrop\s*\{[^}]*inset:\s*52px 0 0 0/);
+    expect(css).toMatch(/\.slide-backdrop\s*\{[^}]*inset:\s*0 0 0 var\(--panel-left\)/);
   });
 
   it("lets a tile on its way to the prompt pass through the scrim", () => {

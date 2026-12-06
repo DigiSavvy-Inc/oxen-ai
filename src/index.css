@@ -121,7 +121,22 @@
   --app-max: 1440px;
   --panel-width: min(720px, 52vw);
   --app-gutter: max(0px, calc((100vw - var(--app-max)) / 2));
-  --slide-width: min(100vw, calc(var(--app-gutter) + var(--panel-width)));
+  /* The desktop icon rail; a phone has none. Left-docked panels start right of it. */
+  --rail-width: 76px;
+  --panel-left: calc(var(--app-gutter) + var(--rail-width));
+  /* Right edge of a left-docked panel, measured from the screen edge. */
+  --slide-width: min(100vw, calc(var(--panel-left) + var(--panel-width)));
+  /* Width of a left-docked panel itself. */
+  --slide-panel: calc(var(--slide-width) - var(--panel-left));
+}
+
+@media (max-width: 860px) {
+  :root {
+    --rail-width: 0px;
+    /* The phone tab bar, and the room it takes at the bottom of the screen. */
+    --tab-bar-height: 52px;
+    --tab-bar-space: calc(var(--tab-bar-height) + env(safe-area-inset-bottom));
+  }
 }
 
 * {
@@ -186,14 +201,14 @@ a {
   flex-direction: column;
   position: fixed;
   z-index: 46;
-  inset: 52px auto 0 0;
-  width: var(--slide-width);
+  inset: 52px auto 0 var(--panel-left);
+  width: var(--slide-panel);
   background: var(--bg-panel);
   border-right: 1px solid var(--border);
   min-height: 0;
   overflow: hidden;
   overscroll-behavior: contain;
-  transform: translateX(calc(-100% - 24px));
+  transform: translateX(calc(-100% - var(--panel-left) - 24px));
   visibility: hidden;
   pointer-events: none;
   transition:
@@ -259,8 +274,8 @@ a {
 .library-peek {
   position: fixed;
   z-index: 47;
-  inset: 52px auto 0 0;
-  width: var(--slide-width);
+  inset: 52px auto 0 var(--panel-left);
+  width: var(--slide-panel);
   display: flex;
   flex-direction: column;
   border: 0;
@@ -841,14 +856,6 @@ a {
   border-color: var(--border-strong);
 }
 
-.main-top-nav {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  min-width: 0;
-}
-
 .nav-brand {
   display: flex;
   align-items: center;
@@ -979,10 +986,6 @@ a {
   margin-top: 2px;
   font-size: 10px;
   color: var(--text-muted);
-}
-
-.phone-nav {
-  display: none;
 }
 
 .account-menu-pop > button {
@@ -1332,7 +1335,7 @@ button.history-expand-preview {
 
 /* Wider than the square the library opens in. The clip's shape and the soft still stay. */
 .app-shell:has(.history-video-stage.is-wide) .sidebar {
-  width: min(100vw, calc(var(--slide-width) + 320px));
+  width: min(calc(100vw - var(--panel-left)), calc(var(--slide-panel) + 320px));
 }
 
 .history-expand-preview .history-video-stage:fullscreen,
@@ -2592,98 +2595,8 @@ button.history-expand-preview {
     white-space: nowrap;
   }
 
-  .main-top-nav {
-    flex: 0 0 auto;
-    overflow: visible;
-  }
-
-  .main-top-nav .nav-phone-hide,
   .menu-shortcut {
     display: none;
-  }
-
-  .phone-nav {
-    display: block;
-    flex: 0 0 auto;
-  }
-
-  .phone-nav-hit {
-    width: 36px;
-    height: 36px;
-    padding: 0;
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    background: var(--bg-elevated);
-    color: var(--text);
-    display: grid;
-    place-items: center;
-  }
-
-  .phone-nav-hit.active {
-    background: var(--accent-soft);
-    border-color: var(--border-strong);
-  }
-
-  .phone-nav-backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: 59;
-    border: 0;
-    background: color-mix(in srgb, var(--neutral-10) 28%, transparent);
-  }
-
-  .phone-nav-drawer {
-    position: fixed;
-    top: 0;
-    left: 0;
-    bottom: 0;
-    z-index: 60;
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    width: min(280px, 86vw);
-    margin: 0;
-    padding: calc(12px + env(safe-area-inset-top)) 12px calc(16px + env(safe-area-inset-bottom));
-    border-right: 1px solid var(--border);
-    background: var(--bg-panel);
-    box-shadow: var(--shadow);
-  }
-
-  .phone-nav-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    margin-bottom: 8px;
-  }
-
-  .phone-nav-head strong {
-    font-size: 13px;
-  }
-
-  .phone-nav-close {
-    width: 36px;
-    height: 36px;
-    font-size: 22px;
-  }
-
-  .phone-nav-drawer > button {
-    display: flex;
-    align-items: center;
-    width: 100%;
-    min-height: 44px;
-    padding: 10px 12px;
-    border: 0;
-    border-radius: 8px;
-    background: transparent;
-    color: var(--text);
-    font-size: 15px;
-    text-align: left;
-  }
-
-  .phone-nav-drawer > button.active,
-  .phone-nav-drawer > button[aria-current="page"] {
-    background: var(--accent-soft);
   }
 
   .main-top-right {
@@ -6599,8 +6512,8 @@ select.attach-role {
 .project-slide {
   position: fixed;
   z-index: 46;
-  inset: 52px auto 0 0;
-  width: var(--slide-width);
+  inset: 52px auto 0 var(--panel-left);
+  width: var(--slide-panel);
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -6611,7 +6524,7 @@ select.attach-role {
   border-right: 1px solid var(--border);
   background: var(--bg-panel);
   padding: 14px 12px max(24px, env(safe-area-inset-bottom));
-  transform: translateX(calc(-100% - 24px));
+  transform: translateX(calc(-100% - var(--panel-left) - 24px));
   visibility: hidden;
   pointer-events: none;
   transition:
@@ -7111,7 +7024,8 @@ select.attach-role {
 
 .slide-backdrop {
   position: fixed;
-  inset: 52px 0 0 0;
+  /* Right of the rail, so the rail stays clickable while a panel is open. */
+  inset: 0 0 0 var(--panel-left);
   z-index: 45;
   border: 0;
   background: color-mix(in srgb, var(--neutral-10) 18%, transparent);
@@ -8469,6 +8383,7 @@ select.attach-role {
   .app-shell.panel-place-right .sidebar,
   .app-shell.panel-place-right .project-slide {
     inset: 52px 0 0 auto;
+    width: min(100vw, calc(var(--app-gutter) + var(--panel-width)));
     border-right: 0;
     border-left: 1px solid var(--border);
     transform: translateX(calc(100% + 24px));
@@ -8479,8 +8394,13 @@ select.attach-role {
     transform: none;
   }
 
+  .app-shell.panel-place-right:has(.history-video-stage.is-wide) .sidebar {
+    width: min(100vw, calc(var(--app-gutter) + var(--panel-width) + 320px));
+  }
+
   .app-shell.panel-place-right .library-peek {
     inset: 52px 0 0 auto;
+    width: min(100vw, calc(var(--app-gutter) + var(--panel-width)));
     border-right: 0;
     border-left: 1px solid var(--border);
     border-radius: 0;
@@ -8489,9 +8409,9 @@ select.attach-role {
 
   .app-shell.panel-place-bottom .sidebar,
   .app-shell.panel-place-bottom .project-slide {
-    inset: auto 0 0 0;
+    inset: auto 0 0 var(--panel-left);
     top: auto;
-    width: min(100vw, var(--slide-width));
+    width: min(calc(100vw - var(--panel-left)), calc(var(--app-gutter) + var(--panel-width)));
     height: min(72dvh, 760px);
     margin-inline: auto;
     border: 1px solid var(--border);
@@ -8506,9 +8426,9 @@ select.attach-role {
   }
 
   .app-shell.panel-place-bottom .library-peek {
-    inset: auto 0 0 0;
+    inset: auto 0 0 var(--panel-left);
     top: auto;
-    width: min(100vw, var(--slide-width));
+    width: min(calc(100vw - var(--panel-left)), calc(var(--app-gutter) + var(--panel-width)));
     height: min(72dvh, 760px);
     margin-inline: auto;
     border: 1px solid var(--border);
@@ -9185,6 +9105,184 @@ select.attach-role {
 
   .job-ref-media {
     height: 76px;
+  }
+}
+
+/* Navigation: an icon rail on desktop, a tab bar on the phone. */
+.app-shell {
+  padding-left: var(--rail-width);
+}
+
+.icon-rail,
+.phone-tab-bar {
+  display: none;
+}
+
+.icon-rail-btn,
+.phone-tab {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-xxs);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-m);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: var(--weight-ui-medium);
+  line-height: 1;
+  letter-spacing: 0;
+}
+
+.icon-rail-btn svg,
+.phone-tab svg {
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+
+.icon-rail-btn:hover,
+.phone-tab:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.icon-rail-btn[aria-current="page"],
+.phone-tab[aria-current="page"] {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.icon-rail-btn:focus-visible,
+.phone-tab:focus-visible,
+.icon-rail .account-menu-hit:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (min-width: 861px) {
+  .icon-rail {
+    position: fixed;
+    z-index: 49;
+    top: 0;
+    bottom: 0;
+    left: var(--app-gutter);
+    width: var(--rail-width);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--space-xxs);
+    padding: var(--space-s) 0 var(--space-m);
+    background: var(--neutral-1);
+    border-right: 1px solid var(--border);
+  }
+
+  .icon-rail-brand {
+    display: grid;
+    place-items: center;
+    height: 40px;
+    margin-bottom: var(--space-xs);
+  }
+
+  .icon-rail-btn {
+    width: 60px;
+    height: 56px;
+    flex: none;
+  }
+
+  .icon-rail-btn.is-icon {
+    height: 44px;
+  }
+
+  .icon-rail-spacer {
+    flex: 1 1 auto;
+  }
+
+  .icon-rail-account {
+    margin-top: var(--space-xs);
+  }
+
+  .icon-rail .account-menu-pop {
+    top: auto;
+    right: auto;
+    bottom: 0;
+    left: calc(100% + var(--space-xs));
+  }
+
+  /* The rail carries the brand and the avatar; the top bar keeps Buy Credits. */
+  .main-top .nav-brand,
+  .main-top-account {
+    display: none;
+  }
+
+  .help-fab {
+    left: calc(var(--panel-left) + 16px);
+  }
+
+  .gallery-audio-pop {
+    left: calc(var(--panel-left) + 16px);
+  }
+
+  .modal-backdrop.is-drawer {
+    left: var(--panel-left);
+  }
+}
+
+@media (max-width: 860px) {
+  .phone-tab-bar {
+    position: fixed;
+    z-index: 53;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: var(--space-xxs);
+    padding: 0 var(--space-xs) env(safe-area-inset-bottom);
+    background: var(--neutral-1);
+    border-top: 1px solid var(--border);
+  }
+
+  .phone-tab {
+    margin: var(--space-xxs) 0;
+    min-height: calc(var(--tab-bar-height) - var(--space-xs));
+  }
+
+  /* The tab bar never covers the prompt, a panel, or a notice. */
+  .composer {
+    padding-bottom: calc(var(--tab-bar-space) + 12px);
+  }
+
+  .sidebar,
+  .project-slide,
+  .modal-backdrop.is-drawer {
+    bottom: var(--tab-bar-space);
+  }
+
+  /* Any other modal (Help) covers the tab bar too, so nothing under it can be tapped. */
+  .modal-backdrop:not(.is-drawer) {
+    z-index: 54;
+  }
+
+  /* The peek is full screen on the phone, so it ends above the tab bar rather than under it. */
+  .library-peek {
+    bottom: var(--tab-bar-space);
+    height: auto;
+    max-height: none;
+  }
+
+  .help-fab {
+    bottom: calc(var(--tab-bar-space) + 16px);
+  }
+
+  .app-shell.library-open .help-fab {
+    bottom: calc(var(--tab-bar-space) + 58px);
+  }
+
+  .studio-notice {
+    bottom: calc(var(--tab-bar-space) + 20px);
   }
 }
 

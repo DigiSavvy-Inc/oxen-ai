@@ -4,7 +4,7 @@ import { library } from "./helpers.ts";
 test("a signed-in person lands on the composer", async ({ page }) => {
   await page.goto("/");
   const nav = page.getByRole("navigation", { name: "Studio" });
-  for (const name of ["Library", "New", "Projects", "Slots", "Settings"]) {
+  for (const name of ["Create", "Library", "Projects", "Slots", "Galleries", "Settings"]) {
     await expect(nav.getByRole("button", { name })).toBeVisible();
   }
   await expect(page.getByRole("combobox", { name: /Describe the shot/ })).toBeVisible();
