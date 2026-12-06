@@ -9495,13 +9495,78 @@ select.attach-role {
   margin: 0;
 }
 
-/* An open project's header stacks its own buttons under its name, so it keeps the left of the row. */
-.builder-head > .project-header:not(.is-empty) {
+/* #121: an open project is a small Project label over one full-width bar, and Save prompt,
+   Load prompt, and New get their own row under it, from the left. */
+.builder-head:has(> .project-header:not(.is-empty)) {
   flex-wrap: wrap;
 }
 
-.builder-head .project-header-actions {
-  flex-wrap: wrap;
+.builder-head:has(> .project-header:not(.is-empty)) .builder-head-actions {
+  margin-left: 0;
+}
+
+.builder-head:has(> .project-header:not(.is-empty)) .builder-saved .saved-prompts-menu {
+  left: 0;
+  right: auto;
+}
+
+.project-header-label {
+  flex: 1 1 100%;
+}
+
+@media (min-width: 861px) {
+  /* One row: name, badge, the summary (one line, truncated), Slots, New job, and ×. */
+  .builder-head > .project-header:not(.is-empty) {
+    flex: 1 1 100%;
+    flex-wrap: nowrap;
+    gap: var(--space-xs);
+  }
+
+  .project-header:not(.is-empty) .project-header-copy {
+    flex: 1 1 auto;
+    flex-direction: row;
+    align-items: center;
+    gap: var(--space-xs);
+  }
+
+  .project-header:not(.is-empty) .project-header-name {
+    display: flex;
+    align-items: center;
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 50%;
+    overflow: visible;
+  }
+
+  .project-header:not(.is-empty) .project-header-switch {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+
+  .project-header:not(.is-empty) .project-origin {
+    flex: none;
+  }
+
+  .project-header:not(.is-empty) .project-header-meta {
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 2px var(--space-xxs);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .project-header-bar-slots {
+    flex: none;
+    white-space: nowrap;
+  }
+
+  .project-header-attached:focus-visible,
+  .project-header-bar-slots:focus-visible,
+  .project-header-close:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
 }
 
 .project-header.is-empty {
@@ -10256,12 +10321,13 @@ select.attach-role {
 
 /* #112: on a phone the project card is compact and the references are one strip of chips.
    Desktop keeps its layout, so the new wrappers are invisible there and the phone-only
-   controls are hidden. */
-.project-header-tools,
+   controls are hidden. Desktop has no References, Jobs, Spend, or Brief buttons in the
+   project bar (#121): they are tabs in Projects, which the project name opens. */
 .attach-strip {
   display: contents;
 }
 
+.project-header-tools,
 .project-header-slots,
 .attach-chip-open,
 .attach-role-dot,
@@ -10270,18 +10336,10 @@ select.attach-role {
 }
 
 @media (max-width: 860px) {
-  /* Save prompt, Load prompt, and New get their own row under an open project's card. */
-  .builder-head:has(> .project-header:not(.is-empty)) {
-    flex-wrap: wrap;
-  }
-
-  .builder-head:has(> .project-header:not(.is-empty)) .builder-head-actions {
-    margin-left: 0;
-  }
-
-  .builder-head:has(> .project-header:not(.is-empty)) .builder-saved .saved-prompts-menu {
-    left: 0;
-    right: auto;
+  /* The phone card needs no Project label, and its Slots button sits in the row of views. */
+  .project-header-label,
+  .project-header-bar-slots {
+    display: none;
   }
 
   /* Row 1: name, badge, and ×. Row 2: the summary. Row 3: New job and the views. */
@@ -10326,10 +10384,6 @@ select.attach-role {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-
-  .project-header-slots-inline {
-    display: none;
   }
 
   .project-header:not(.is-empty) .project-header-close {
