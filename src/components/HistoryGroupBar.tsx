@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { GallerySummary, Generation } from "../lib/api";
+import type { GallerySummary, Generation, ProjectSummary } from "../lib/api";
 import { completedMedia, downloadAllMedia, downloadFilename, downloadMedia } from "../lib/download";
 import {
   historyItemForGallery,
@@ -19,6 +19,8 @@ import type { SlotAddItem, SlotAddNotice, SlotChoice } from "../lib/slot-add";
 import { elsewhereLabel } from "../lib/providers";
 import { DeleteMenu } from "./DeleteMenu";
 import { HistoryGalleryActions } from "./HistoryGalleryActions";
+import { ProjectAssignMenu } from "./ProjectAssignMenu";
+import { addToProjectLabel } from "../lib/project-assign";
 import { SlotAddActions } from "./SlotAddActions";
 
 function kindLabel(item: Generation): "image" | "video" | "audio" {
@@ -46,6 +48,8 @@ export function HistoryGroupBar({
   onAddToSlot,
   onCreateSlot,
   onDelete,
+  projects,
+  onAssignProject,
 }: {
   items: Generation[];
   shown: Generation;
@@ -62,6 +66,9 @@ export function HistoryGroupBar({
   onAddToSlot?: (slotId: string, items: SlotAddItem[]) => Promise<SlotAddNotice>;
   onCreateSlot?: (name: string, items: SlotAddItem[]) => Promise<SlotAddNotice>;
   onDelete?: (ids: string[], scope: DeleteScope) => void;
+  /** The active profile's projects, for Add to project (#104). */
+  projects?: ProjectSummary[];
+  onAssignProject?: (ids: string[], projectId: string | null) => Promise<string>;
 }) {
   const [note, setNote] = useState<{ text: string; key: string } | null>(null);
   const [downloading, setDownloading] = useState(false);
@@ -176,6 +183,15 @@ export function HistoryGroupBar({
             slots={slotChoices}
             onAdd={onAddToSlot}
             onCreate={onCreateSlot}
+          />
+        ) : null}
+        {projects && onAssignProject ? (
+          <ProjectAssignMenu
+            items={targetItems}
+            loaded={items}
+            projects={projects}
+            onAssign={onAssignProject}
+            label={addToProjectLabel(targets.ids.length, targets.fromSelection)}
           />
         ) : null}
         <button

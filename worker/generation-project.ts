@@ -1,4 +1,7 @@
+import type { AssignProjectResult } from "./project-assign";
 import { projectProfileId } from "./projects";
+
+export type { AssignProjectResult, AssignSkipReason } from "./project-assign";
 
 /**
  * Assign Library media to a project (#104). Spend counts a batch once, so a run moves as a whole:
@@ -8,18 +11,6 @@ import { projectProfileId } from "./projects";
 
 /** D1 allows 100 bound parameters per statement; three go to the project, user, and profile. */
 const ID_CHUNK = 90;
-
-/** Why a requested id was left alone. `not-found` covers another user's id, so it never leaks. */
-export type AssignSkipReason = "not-found" | "other-profile";
-
-export type AssignProjectResult = {
-  projectId: string | null;
-  /** Generation rows now in the project (or out of every project), batch-mates included. */
-  assigned: number;
-  /** The runs that moved: each row's `batch_id`, or its id when it has none. */
-  batches: string[];
-  skipped: { id: string; reason: AssignSkipReason }[];
-};
 
 /** A project id, null to remove from the project, or undefined when the value is neither. */
 export function acceptAssignProjectId(raw: unknown): string | null | undefined {

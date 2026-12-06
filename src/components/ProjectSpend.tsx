@@ -15,6 +15,8 @@ import { providerDisplayLabel } from "../lib/providers";
 
 type Props = {
   projectId: string;
+  /** Changes when media moves in or out of the project, so the spend reloads (#104). */
+  version?: number;
 };
 
 const KIND_LABELS: Record<SpendKind, string> = { image: "Images", video: "Video", audio: "Audio" };
@@ -102,7 +104,7 @@ export function ProjectSpend(props: Props) {
 
   useEffect(() => {
     load();
-  }, [load]);
+  }, [load, props.version]);
 
   const buckets = spend ? rollUpSpend(spend.days, unit) : [];
   const peak = Math.max(0, ...buckets.map((bucket) => bucket.total));

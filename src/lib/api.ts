@@ -4,6 +4,7 @@ import { estimateGenerationCost, type OxenPricing } from "../../worker/pricing";
 import type { ComposerDefaults, ComposerDraft, ComposerSettings } from "../../worker/project-draft";
 import type { JobOutputJson, JobRefJson, JobStatus, ProjectJobJson } from "../../worker/job-record";
 import type { ProjectSpendJson, SpendRange } from "../../worker/project-spend";
+import type { AssignProjectResult } from "../../worker/project-assign";
 import type { AppliedPrompt, ProjectPrompt } from "../../worker/project-prompts";
 import type { ReferenceCaps, ReferenceModel } from "../../worker/reference-models";
 import type { MediaRole } from "../../worker/schema";
@@ -780,6 +781,13 @@ export const api = {
         oxenFailed?: number;
       }>(r),
     ),
+  /** Moves whole runs into a project, or out of one with null (#104). Up to 200 ids. */
+  assignProject: (ids: string[], projectId: string | null) =>
+    fetch("/api/generations/project", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids, projectId }),
+    }).then((r) => parseJson<AssignProjectResult>(r)),
   cancelGeneration: (id: string, options?: { fromOxen?: boolean }) => {
     const params = new URLSearchParams();
     if (options?.fromOxen) params.set("fromOxen", "1");
