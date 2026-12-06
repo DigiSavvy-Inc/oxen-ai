@@ -2790,6 +2790,27 @@ button.history-expand-preview {
     min-height: 160px;
   }
 
+  /* Phone peek: the video spans the frame; its last frame, when there is one, sits below. */
+  .library-peek-media .last-frame-pair {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+  }
+
+  .library-peek-media .last-frame-pair video {
+    order: -1;
+    width: 100%;
+    max-width: 100%;
+  }
+
+  .library-peek-media .last-frame {
+    margin: var(--space-xs);
+  }
+
+  .library-peek-media .last-frame img {
+    min-height: 0;
+  }
+
   .library-peek-thumbs {
     margin: 0 -4px;
     padding: 0 4px;
