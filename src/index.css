@@ -9401,13 +9401,17 @@ select.attach-role {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: var(--space-xxs);
+    /* Exactly --tab-bar-space tall, border included, so panels that end at that inset meet it. */
+    box-sizing: border-box;
+    height: var(--tab-bar-space);
+    align-items: center;
     padding: 0 var(--space-xs) env(safe-area-inset-bottom);
     background: var(--neutral-1);
     border-top: 1px solid var(--border);
   }
 
   .phone-tab {
-    margin: var(--space-xxs) 0;
+    margin: 0;
     min-height: calc(var(--tab-bar-height) - var(--space-xs));
   }
 
