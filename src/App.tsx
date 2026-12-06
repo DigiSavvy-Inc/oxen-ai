@@ -12,6 +12,8 @@ import { LoginPage } from "./components/LoginPage";
 import { IconRail, type StudioView } from "./components/IconRail";
 import { PhoneTabBar } from "./components/PhoneTabBar";
 import { Loader } from "./components/Loader";
+import { ResultActions } from "./components/ResultActions";
+import { RunsGrid } from "./components/RunsGrid";
 import { SettingsModal } from "./components/SettingsModal";
 import { Sidebar } from "./components/Sidebar";
 import { PanelPlaceProvider, readPanelPlace, storePanelPlace, type PanelPlace } from "./components/PanelPlace";
@@ -278,6 +280,9 @@ function isGenerationMode(value: string | null | undefined): value is Generation
 }
 
 const DRAFT_SAVE_DELAY_MS = 800;
+
+/** Most tiles the Runs grid under the result shows. */
+const SESSION_RUNS_CAP = 24;
 
 const HELPER_LINES_KEY = "ds-studio-helper-lines";
 
@@ -1475,6 +1480,19 @@ export default function App() {
   generationsRef.current = generations;
   /** Runs this tab started. Only these play by themselves when they finish; another open tab stays quiet. */
   const startedHere = useRef(new Set<string>());
+  /**
+   * The Runs grid: runs this tab started since the page loaded, plus any run still queued or
+   * rendering, newest first. A new run adds to the list in the same pass that merges it in.
+   */
+  const sessionRuns = useMemo(
+    () =>
+      groupGenerationBatches(scopedGenerations)
+        .filter((batch) =>
+          batch.items.some((item) => startedHere.current.has(item.id) || isActiveGeneration(item)),
+        )
+        .slice(0, SESSION_RUNS_CAP),
+    [scopedGenerations],
+  );
   const selectedIdRef = useRef(selectedId);
   selectedIdRef.current = selectedId;
 
@@ -4873,7 +4891,18 @@ export default function App() {
                 onRenderFinal={(item) => void onRenderFinal(item)}
                 renderBusy={busy}
                 autoPlay={Boolean(selected && startedHere.current.has(selected.id))}
-              />
+              >
+                {selected ? (
+                  <ResultActions
+                    generation={selected}
+                    variants={selectedVariants}
+                    summaries={gallerySummaries}
+                    onAddToGallery={addHistoryToGallery}
+                    onCreateGallery={createHistoryGallery}
+                  />
+                ) : null}
+                <RunsGrid runs={sessionRuns} currentId={selected?.id ?? null} onSelect={setSelectedId} />
+              </Canvas>
             )}
             {peek ? (
               <LibraryPeek

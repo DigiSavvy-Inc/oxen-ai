@@ -1,13 +1,7 @@
-import { useEffect, useRef, useState, type DragEvent } from "react";
+import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { MODE_LABELS, type Generation, type GenerationMode } from "../lib/api";
 import { isActiveGeneration } from "../lib/batches";
-import {
-  canvasWashUrl,
-  completedMedia,
-  downloadAllMedia,
-  downloadFilename,
-  downloadMedia,
-} from "../lib/download";
+import { canvasWashUrl, downloadFilename, downloadMedia } from "../lib/download";
 import { historyItemForGallery } from "../lib/gallery-history";
 import { writeHistoryDrag } from "../lib/history-drag";
 import type { DeleteScope } from "../lib/media-delete";
@@ -306,6 +300,7 @@ export function Canvas({
   onRenderFinal,
   renderBusy,
   autoPlay,
+  children,
 }: {
   generation: Generation | null;
   variants: Generation[];
@@ -316,6 +311,8 @@ export function Canvas({
   renderBusy?: boolean;
   /** True when this tab started the run being shown, so its video may play by itself. */
   autoPlay?: boolean;
+  /** Under the result: its actions, then the session's runs. */
+  children?: ReactNode;
 }) {
   const frameRef = useRef<HTMLDivElement>(null);
   const generationId = generation?.id ?? null;
@@ -363,15 +360,14 @@ export function Canvas({
             </li>
           </ul>
         </div>
+        {children}
       </div>
     );
   }
 
   const label = MODE_LABELS[generation.mode as GenerationMode] || generation.mode;
   const showStrip = variants.length > 1;
-  const readyVariants = completedMedia(variants);
   const slides = fitSlides(variants);
-  const canDownload = Boolean(generation.status === "succeeded" && generation.resultUrl);
   const washUrl = canvasWashUrl(generation);
 
   return (
@@ -425,24 +421,6 @@ export function Canvas({
               onSlide={onSelect}
               autoPlay={autoPlay}
             />
-            {canDownload && generation.resultUrl ? (
-              <div className="media-actions">
-                <DownloadButton
-                  label="Download"
-                  onDownload={() =>
-                    void downloadMedia(generation.resultUrl ?? "", downloadFilename(generation))
-                  }
-                />
-                {readyVariants.length > 1 ? (
-                  <DownloadButton
-                    className="media-download-all"
-                    caption="All"
-                    label={`Download all ${readyVariants.length} completed`}
-                    onDownload={() => void downloadAllMedia(readyVariants)}
-                  />
-                ) : null}
-              </div>
-            ) : null}
           </div>
           {showStrip ? (
             <div className="variation-strip" role="list" aria-label="Variations">
@@ -498,6 +476,7 @@ export function Canvas({
           onChange={(tags) => onTagsChange(generation.id, tags)}
         />
       </div>
+      {children}
     </div>
   );
 }
