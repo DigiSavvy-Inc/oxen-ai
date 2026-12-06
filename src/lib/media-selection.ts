@@ -70,3 +70,39 @@ export function prunePicked(picked: readonly string[], liveIds: readonly string[
   const live = new Set(liveIds);
   return picked.filter((id) => live.has(id));
 }
+
+/**
+ * Shift-click in the Library grid: the tiles from the anchor (the last tile clicked or ticked
+ * without Shift) through the target, inclusive, in grid order, whichever way the range runs.
+ * With no anchor, or one no longer listed, only the target is taken.
+ */
+export function tileRange(order: readonly string[], anchor: string | null, target: string): string[] {
+  const end = order.indexOf(target);
+  if (end < 0) return [];
+  const start = anchor ? order.indexOf(anchor) : -1;
+  if (start < 0) return [target];
+  return order.slice(Math.min(start, end), Math.max(start, end) + 1);
+}
+
+export type TileTick = {
+  /** True when the tiles are all ticked on; false when they toggle as one. */
+  range: boolean;
+  tiles: string[];
+  /** The anchor after this tick. */
+  anchor: string | null;
+};
+
+/**
+ * A tick on a Library tile, by Shift-click on the tile or its checkbox, or by Cmd/Ctrl-click or a
+ * plain checkbox tick. Shift ticks the range from the anchor and leaves the anchor where it is;
+ * anything else toggles this tile alone and makes it the anchor.
+ */
+export function tileTick(
+  order: readonly string[],
+  anchor: string | null,
+  target: string,
+  shift: boolean,
+): TileTick {
+  if (shift) return { range: true, tiles: tileRange(order, anchor, target), anchor };
+  return { range: false, tiles: [target], anchor: target };
+}

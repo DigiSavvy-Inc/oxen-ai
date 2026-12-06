@@ -41,7 +41,12 @@ test("the Library page groups by day, shows a clicked tile in its detail panel, 
   await expect(page.getByRole("combobox", { name: /Describe the shot/ })).toBeHidden();
   await expect(panel.getByText("Pick something to see its details.")).toBeVisible();
 
+  // #115: a single output opens the stage under its row too, and the next pick replaces it.
   await panel.getByRole("button", { name: "Open image" }).first().click();
+  await expect(panel.getByRole("button", { name: "Collapse image" })).toHaveCount(1);
+  await panel.getByRole("button", { name: "Open image" }).first().click();
+  await expect(panel.getByRole("button", { name: "Collapse image" })).toHaveCount(1);
+  await expect(panel.locator(".history-row-detail")).toHaveCount(1);
   const detail = panel.getByRole("complementary", { name: "Library item" });
   await expect(detail.getByRole("button", { name: "Extend" })).toBeDisabled();
   await expect(detail.getByRole("button", { name: "Edit" })).toBeDisabled();

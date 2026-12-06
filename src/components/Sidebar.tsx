@@ -44,7 +44,7 @@ import {
 import { writeHistoryDrag } from "../lib/history-drag";
 import { groupBatchesByDay } from "../lib/library-days";
 import type { DeleteScope } from "../lib/media-delete";
-import { prunePicked, selectionInsideGroup, togglePicked } from "../lib/media-selection";
+import { prunePicked, selectionInsideGroup, tileTick, togglePicked } from "../lib/media-selection";
 import type { SlotAddItem, SlotAddNotice, SlotChoice } from "../lib/slot-add";
 import { runModes } from "../lib/mode-icons";
 import { suggestTags } from "../lib/tags";
@@ -139,6 +139,21 @@ function PreviewFace({
     );
   }
   return <TileFace item={item} allowFull />;
+}
+
+/** On a phone a tap opens the full-screen peek, and only a set of several opens in the grid. */
+function phoneLayout(): boolean {
+  return typeof window !== "undefined" && window.matchMedia("(max-width: 860px)").matches;
+}
+
+/**
+ * The small image blurred behind the stage (#115): the thumbnail, or a video's still.
+ * Never the full file, so opening a set does not download it twice.
+ */
+function stageFillUrl(item: Generation): string | null {
+  if (item.mediaType === "image") return item.thumbUrl || null;
+  if (item.mediaType === "video") return videoImagePoster(item.thumbUrl, item.lastFrameUrl);
+  return null;
 }
 
 function canOpenFit(item: Generation | null | undefined): boolean {
@@ -469,6 +484,9 @@ export function Sidebar({
   const [picked, setPicked] = useState<string[]>([]);
   const [bulkNote, setBulkNote] = useState<string | null>(null);
   const [downloadingPicked, setDownloadingPicked] = useState(false);
+  /** The last tile clicked or ticked without Shift, where a Shift-click range starts. */
+  const rangeAnchor = useRef<string | null>(null);
+  const tileOrder = useMemo(() => days.flatMap((day) => day.batches.map((batch) => batch.id)), [days]);
 
   const expandForPage = expandKey === pagingKey ? expand : CLOSED_EXPAND;
   const expandVisible =
@@ -620,6 +638,49 @@ export function Sidebar({
     if (next.peek !== undefined) onSelect(next.peek);
   }
 
+  /** Ticks a tile: with Shift the range from the anchor, otherwise this tile alone. */
+  function tickTile(batchId: string, shift: boolean) {
+    const tick = tileTick(tileOrder, rangeAnchor.current, batchId, shift);
+    rangeAnchor.current = tick.anchor;
+    const ids = tick.tiles.flatMap(
+      (id) => batches.find((entry) => entry.id === id)?.items.map((item) => item.id) ?? [],
+    );
+    if (tick.range) pickGroup(ids, true);
+    else toggleIds(ids);
+  }
+
+  function tileClick(
+    event: MouseEvent<HTMLElement>,
+    batch: GenerationBatch,
+    openId: string,
+    mediaType: string | null,
+  ) {
+    // Shift ticks every tile from the anchor through this one, in grid order across days.
+    if (event.shiftKey) {
+      tickTile(batch.id, true);
+      return;
+    }
+    // Cmd or Ctrl ticks or unticks this tile alone.
+    if (event.metaKey || event.ctrlKey) {
+      tickTile(batch.id, false);
+      return;
+    }
+    rangeAnchor.current = batch.id;
+    // Every tile opens the stage under its row, replacing whatever was open (#115). On a phone the
+    // peek covers the page, so only a set of several opens there, as before.
+    if (!phoneLayout() || batch.items.length > 1 || expandVisible.expandedId === batch.id) {
+      commit({
+        type: "tile",
+        batchId: batch.id,
+        count: batch.items.length,
+        openId,
+        mediaType,
+      });
+    }
+    // The detail panel (the peek on a phone) shows what was clicked.
+    onSelect(openId);
+  }
+
   function batchTile(batch: GenerationBatch) {
     const cover = coverGeneration(batch.items);
     const openId = cover?.id ?? batch.items[0]?.id ?? batch.id;
@@ -646,9 +707,13 @@ export function Sidebar({
             className="history-tile-hit"
             draggable={dragItems.length > 0}
             onPointerDown={notePointer}
+            onMouseDown={(event) => {
+              // Shift-click ticks a range; keep it from selecting the page's text.
+              if (event.shiftKey) event.preventDefault();
+            }}
             onDragStart={(event) => rememberHistoryDrag(event, batch.items)}
             onDragEnd={finishHistoryDrag}
-            aria-expanded={createGalleryOpen || !multi ? undefined : expanded}
+            aria-expanded={createGalleryOpen ? undefined : expanded}
             aria-pressed={createGalleryOpen ? inGallery : undefined}
             aria-label={
               createGalleryOpen
@@ -674,19 +739,7 @@ export function Sidebar({
                   onToggleHistory(batch.items);
                   return;
                 }
-                // Only a run with several outputs opens its set in the grid. A single output
-                // is shown in the detail panel (the peek on a phone) and the grid stays put.
-                if (multi || expanded) {
-                  commit({
-                    type: "tile",
-                    batchId: batch.id,
-                    count: batch.items.length,
-                    openId,
-                    mediaType,
-                  });
-                }
-                // The detail panel (the peek on a phone) shows what was clicked.
-                onSelect(openId);
+                tileClick(event, batch, openId, mediaType);
               });
             }}
           >
@@ -699,7 +752,10 @@ export function Sidebar({
               type="checkbox"
               checked={batchPicked}
               aria-label={`Select ${multi ? `${batch.items.length} ${singleLabel}s` : singleLabel}`}
-              onChange={() => toggleIds(batchIds)}
+              onChange={(event) => {
+                const native = event.nativeEvent;
+                tickTile(batch.id, "shiftKey" in native && native.shiftKey === true);
+              }}
             />
           </label>
           {inGallery ? (
@@ -730,10 +786,18 @@ export function Sidebar({
     if (!preview) return null;
     const readyInGroup = completedMedia(openBatch.items);
     const canFit = canOpenFit(preview);
+    const fill = stageFillUrl(preview);
     return (
       <div className="history-row-detail" ref={expandedTileRef} key={`${openBatch.id}-detail`}>
         <div className="history-expand">
-          <div className="history-expand-frame">
+          <div className="history-expand-frame" data-media={preview.mediaType}>
+            {fill ? (
+              <span
+                className="history-stage-fill"
+                style={{ backgroundImage: `url(${JSON.stringify(fill)})` }}
+                aria-hidden="true"
+              />
+            ) : null}
             {canFit && preview.mediaType !== "video" ? (
               <button
                 type="button"

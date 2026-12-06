@@ -1215,6 +1215,11 @@ a {
   content: none;
 }
 
+/* The stage's blurred fill is desktop only (#115). */
+.history-stage-fill {
+  display: none;
+}
+
 .history-expand-preview {
   position: absolute;
   inset: 0;
@@ -9893,8 +9898,97 @@ select.attach-role {
     gap: var(--space-xs);
   }
 
+  /* #115: the opened set is a stage. The media is centred at its own shape, never cropped, and a
+     blurred copy of its thumbnail fills the space around it. */
   .sidebar.is-page .history-expand {
-    max-width: 640px;
+    max-width: none;
+  }
+
+  .sidebar.is-page .history-expand-frame {
+    aspect-ratio: auto;
+    height: min(70vh, 720px);
+  }
+
+  .sidebar.is-page .history-expand-frame[data-media="audio"] {
+    height: 120px;
+  }
+
+  /* First in the frame, so the media, the tick box, and the controls all paint over it. */
+  .sidebar.is-page .history-stage-fill {
+    display: block;
+    position: absolute;
+    inset: -48px;
+    background-position: center;
+    background-size: cover;
+    filter: blur(40px);
+    pointer-events: none;
+    user-select: none;
+  }
+
+  .sidebar.is-page .history-stage-fill::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: color-mix(in srgb, var(--neutral-10) 18%, transparent);
+  }
+
+  .sidebar.is-page .history-expand-preview .history-tile-media {
+    background: transparent;
+  }
+
+  .sidebar.is-page .history-expand-preview img {
+    object-fit: contain;
+  }
+
+  /* The strip: one height, each width from its output's shape. */
+  .sidebar.is-page .history-expand-versions {
+    justify-content: safe center;
+    overflow-x: auto;
+  }
+
+  .sidebar.is-page .history-version-wrap {
+    flex: 0 0 auto;
+    max-width: none;
+    height: 96px;
+  }
+
+  .sidebar.is-page .history-version-wrap .history-version {
+    width: auto;
+    min-width: 64px;
+    height: 100%;
+    aspect-ratio: auto;
+  }
+
+  .sidebar.is-page .history-version .history-tile-media {
+    position: relative;
+    inset: auto;
+    width: auto;
+    height: 100%;
+  }
+
+  .sidebar.is-page .history-version .history-tile-media img {
+    position: static;
+    display: block;
+    width: auto;
+    height: 100%;
+    object-fit: contain;
+  }
+
+  /* Detail panel: the media spans the panel, centred at its own shape. A video sits above its
+     last frame rather than beside it. */
+  .sidebar.is-page .library-peek-media .last-frame-pair {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .sidebar.is-page .library-peek-media .last-frame-pair video {
+    order: -1;
+    width: 100%;
+    max-width: 100%;
+  }
+
+  .sidebar.is-page .library-peek-media .last-frame {
+    margin: 0 0 var(--space-xs) var(--space-xs);
   }
 
   .library-detail {
