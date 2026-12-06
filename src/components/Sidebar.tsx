@@ -1407,8 +1407,9 @@ export function Sidebar({
                     Retry
                   </button>
                 </p>
-              ) : loadingMore ? (
-                <Loader size="md" label="Loading more…" />
+              ) : loadingMore || loading ? (
+                // A refresh of page 1 keeps the tiles already shown; the loader says something is coming.
+                <Loader size="md" label={loading ? "Refreshing…" : "Loading more…"} />
               ) : !hasMore ? (
                 <p className="history-more-note">That’s everything</p>
               ) : null}
