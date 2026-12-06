@@ -397,7 +397,8 @@ export function Canvas({
                 Render 1080p
               </button>
             ) : null}
-            {onDelete ? (
+            {/* With a finished file, Delete sits in the result actions instead: one Delete per view. */}
+            {onDelete && (generation.status !== "succeeded" || !generation.resultUrl) ? (
               <DeleteMenu
                 count={1}
                 elsewhere={elsewhereLabel([generation])}

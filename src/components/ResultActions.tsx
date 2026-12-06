@@ -5,6 +5,9 @@ import {
   type HistoryGalleryItem,
   type HistoryGalleryNotice,
 } from "../lib/gallery-history";
+import type { DeleteScope } from "../lib/media-delete";
+import { elsewhereLabel } from "../lib/providers";
+import { DeleteMenu } from "./DeleteMenu";
 import { DownloadButton } from "./DownloadButton";
 import { HistoryGalleryActions } from "./HistoryGalleryActions";
 
@@ -15,12 +18,15 @@ export function ResultActions({
   summaries,
   onAddToGallery,
   onCreateGallery,
+  onDelete,
 }: {
   generation: Generation;
   variants: Generation[];
   summaries: GallerySummary[];
   onAddToGallery: (galleryId: string, items: HistoryGalleryItem[]) => Promise<HistoryGalleryNotice>;
   onCreateGallery: (name: string, items: HistoryGalleryItem[]) => Promise<HistoryGalleryNotice>;
+  /** The result's one Delete control. The frame header keeps it only while there is no finished file. */
+  onDelete?: (id: string, scope: DeleteScope) => void;
 }) {
   if (generation.status !== "succeeded" || !generation.resultUrl) return null;
   const readyVariants = completedMedia(variants);
@@ -51,6 +57,14 @@ export function ResultActions({
             caption="All"
             label={`Download all ${readyVariants.length} completed`}
             onDownload={() => void downloadAllMedia(readyVariants)}
+          />
+        ) : null}
+        {onDelete ? (
+          <DeleteMenu
+            className="result-action"
+            count={1}
+            elsewhere={elsewhereLabel([generation])}
+            onChoose={(scope) => onDelete(generation.id, scope)}
           />
         ) : null}
       </div>

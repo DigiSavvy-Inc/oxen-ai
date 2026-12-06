@@ -5038,6 +5038,7 @@ export default function App() {
                     summaries={gallerySummaries}
                     onAddToGallery={addHistoryToGallery}
                     onCreateGallery={createHistoryGallery}
+                    onDelete={(id, scope) => void deleteMedia([id], scope)}
                   />
                 ) : null}
                 <RunsGrid runs={sessionRuns} currentId={selected?.id ?? null} onSelect={setSelectedId} />
