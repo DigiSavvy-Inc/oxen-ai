@@ -254,7 +254,8 @@ test("on a phone the tab bar never covers Generate", async ({ page }) => {
     expect(box.y + box.height).toBeLessThanOrEqual(bar.y + 0.5);
     const reached = await generate.evaluate((button) => {
       const rect = button.getBoundingClientRect();
-      const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+      // The e2e config has no DOM lib, so reach the page's document through the element.
+      const hit = button.ownerDocument.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
       return Boolean(hit && button.contains(hit));
     });
     expect(reached).toBe(true);
