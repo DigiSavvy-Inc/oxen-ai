@@ -3,7 +3,7 @@ import { useAuth } from "./auth/AuthContext";
 import { AccountMenu } from "./components/AccountMenu";
 import { Canvas } from "./components/Canvas";
 import { ChatThread } from "./components/ChatThread";
-import { HelpDock } from "./components/HelpDock";
+import { HelpButton, HelpDock } from "./components/HelpDock";
 import { Composer, type PromptField } from "./components/Composer";
 import { VideoThumbSecondsProvider } from "./components/GalleryThumb";
 import { CreditMeter } from "./components/CreditMeter";
@@ -471,6 +471,7 @@ export default function App() {
     afterDelete: (keys) => void dropDeletedFiles(keys),
   });
   const [peekId, setPeekId] = useState<string | null>(null);
+  const [helpOpen, setHelpOpen] = useState(false);
   const [libraryLoading, setLibraryLoading] = useState(false);
   const [libraryItems, setLibraryItems] = useState<Generation[]>([]);
   const [libraryTotal, setLibraryTotal] = useState(0);
@@ -1133,7 +1134,9 @@ export default function App() {
           setSlotsOpen(false);
           return;
         }
-        if (peekId) {
+        // The phone's peek covers the Library page, so Esc closes it first. On desktop the peek is
+        // the page's detail panel, and Esc closes the page.
+        if (peekId && libraryOpen && window.matchMedia("(max-width: 860px)").matches) {
           event.preventDefault();
           setPeekId(null);
           return;
@@ -1147,8 +1150,10 @@ export default function App() {
       if (event.repeat || event.altKey || !(event.metaKey || event.ctrlKey) || !event.shiftKey) return;
       if (event.code === "KeyL") {
         event.preventDefault();
-        if (libraryOpen) closeLibrary();
+        // ⌘⇧L toggles the Library page; from the Galleries panel it switches to the page.
+        if (libraryOpen && libraryPane === "history") closeLibrary();
         else {
+          setManagingGallery(false);
           setProjectsOpen(false);
           setSlotsOpen(false);
           setShowSettings(false);
@@ -1173,7 +1178,7 @@ export default function App() {
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [peekId, libraryOpen, closeLibrary, showSettings, projectsOpen, slotsOpen]);
+  }, [peekId, libraryOpen, libraryPane, closeLibrary, showSettings, projectsOpen, slotsOpen]);
 
   useEffect(() => {
     if (!user || !libraryOpen) return;
@@ -4508,7 +4513,7 @@ export default function App() {
 
   return (
     <VideoThumbSecondsProvider seconds={settings?.videoThumbSeconds ?? DEFAULT_VIDEO_THUMB_SECONDS}>
-    <div className={`app-shell panel-place-${panelPlace}${libraryOpen ? " library-open" : ""}${slotsOpen ? " slots-open" : ""}${peek ? " has-peek" : ""}${galleryTileDrag ? " is-tile-drag" : ""}${galleryPanelOpen && (managingGallery || collectionNav.shown) ? " is-gallery-open" : ""}`}>
+    <div className={`app-shell panel-place-${panelPlace}${libraryOpen ? " library-open" : ""}${libraryOpen && !galleryPanelOpen ? " library-page" : ""}${slotsOpen ? " slots-open" : ""}${peek ? " has-peek" : ""}${galleryTileDrag ? " is-tile-drag" : ""}${galleryPanelOpen && (managingGallery || collectionNav.shown) ? " is-gallery-open" : ""}`}>
       <PanelPlaceProvider place={panelPlace} setPlace={setPanelPlace}>
       <IconRail
         logoUrl={branding.logoUrl}
@@ -4526,6 +4531,7 @@ export default function App() {
         onGalleries={toggleGalleryPanel}
         onSettings={toggleSettings}
         account={accountMenu}
+        help={<HelpButton className="icon-rail-btn is-icon" open={helpOpen} onOpen={() => setHelpOpen(true)} />}
         profileSwitch={{
           profiles,
           activeId: activeProfileId,
@@ -4821,8 +4827,34 @@ export default function App() {
         onManagingGallery={collectionNav.onManagingGallery}
         pane={libraryPane}
         onPaneChange={chooseLibraryPane}
+        attachedCount={staged.length}
+        onBackToCreate={closeLibrary}
+        detail={
+          <div className="library-detail">
+            {peek ? (
+              <LibraryPeek
+                providerNames={showProviderNames(providers)}
+                generation={peek}
+                variants={peekVariants}
+                attachedIds={attachedIds}
+                attachSupported={peekAttachSupported}
+                onClose={() => setPeekId(null)}
+                onAttach={addLibraryItem}
+                onSelectVariant={setPeekId}
+                onDownload={() => {
+                  if (!peek.resultUrl) return;
+                  void downloadMedia(peek.resultUrl, downloadFilename(peek));
+                }}
+                onRemove={(ids, scope) => void deleteMedia(ids, scope)}
+                onTagsChange={(id, tags) => void onSaveTags(id, tags)}
+              />
+            ) : (
+              <p className="library-detail-empty">Pick something to see its details.</p>
+            )}
+          </div>
+        }
       />
-      {libraryOpen ? (
+      {galleryPanelOpen ? (
         <button
           type="button"
           className="slide-backdrop"
@@ -4842,6 +4874,7 @@ export default function App() {
                 credits={credits}
                 providerName={activeProvider !== "oxen" ? providerDisplayLabel(activeProvider) : null}
               />
+              <HelpButton className="icon-btn main-top-help" open={helpOpen} onOpen={() => setHelpOpen(true)} />
               <div className="main-top-account">{accountMenu}</div>
             </div>
           </div>
@@ -4850,7 +4883,7 @@ export default function App() {
               Using {shareName}. This run does not change the owner’s project.
             </p>
           ) : null}
-          <div className={`workspace${peek ? " has-peek" : ""}`}>
+          <div className="workspace">
             {mode !== "chat" && (busy || error) ? (
               // The composer's own banner sits under the prompt, and a tall prompt pushes it off
               // screen. This copy stays beside the result, where a run is watched.
@@ -4904,23 +4937,6 @@ export default function App() {
                 <RunsGrid runs={sessionRuns} currentId={selected?.id ?? null} onSelect={setSelectedId} />
               </Canvas>
             )}
-            {peek ? (
-              <LibraryPeek
-                providerNames={showProviderNames(providers)}
-                generation={peek}
-                variants={peekVariants}
-                attachedIds={attachedIds}
-                attachSupported={peekAttachSupported}
-                onClose={() => setPeekId(null)}
-                onAttach={addLibraryItem}
-                onSelectVariant={setPeekId}
-                onDownload={() => {
-                  if (!peek.resultUrl) return;
-                  void downloadMedia(peek.resultUrl, downloadFilename(peek));
-                }}
-                onRemove={(ids, scope) => void deleteMedia(ids, scope)}
-              />
-            ) : null}
           </div>
           <Composer
             projectSwitcher={
@@ -5133,7 +5149,7 @@ export default function App() {
           }}
         />
       ) : null}
-      <HelpDock />
+      <HelpDock open={helpOpen} setOpen={setHelpOpen} />
       {deleteNotice ? (
         <div className={`studio-notice${deleteNotice.tone === "warn" ? " is-warn" : ""}`} role="status">
           <span>{deleteNotice.text}</span>

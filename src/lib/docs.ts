@@ -318,7 +318,7 @@ export const DOC_ARTICLES: DocArticle[] = [
     blocks: [
       {
         type: "p",
-        text: "Library is past work, using small thumbnails. Filter by tag. Tags apply to a generation group, not each variation. Library, with its galleries, Projects, Slots, and the peek dock on the left and share one width. The corner control moves that set to the right or up from the bottom. Settings slides in from the right and stays there. The top bar stays above the panels. Tick tiles to Download, Attach, Add to gallery, Add to slot, or Delete them together. On a phone, Library, Projects, Slots, and Galleries open together from the menu on the left, and each one fills the screen. Settings stays on the profile icon.",
+        text: "Library is past work, using small thumbnails, on its own page right of the rail and grouped by day: Today, Yesterday, then the date. Filter by tag, or by All, Images, Videos, or Audio. Tags apply to a generation group, not each variation. Galleries, Projects, and Slots dock on the left and share one width. The corner control moves that set to the right or up from the bottom. Settings slides in from the right and stays there. Tick tiles to Download, Attach, Add to gallery, Add to project, Add to slot, or Delete them together. Once something is attached, Back to Create in the Library header returns to the composer as it was. On a phone the Library fills the screen above the tab bar, and Galleries opens from its header. Settings stays on the profile icon.",
       },
       {
         type: "p",
@@ -326,7 +326,7 @@ export const DOC_ARTICLES: DocArticle[] = [
       },
       {
         type: "p",
-        text: "Click a library image to open the peek. Esc or X closes it. Click the image, or a variation thumb, to open it full size.",
+        text: "Click a library image to see it in the detail panel beside the grid: its prompt, model, cost, and tags, with Attach, Download, and Delete. On a phone a tap opens it full screen, and Esc or X closes it. Click the image, or a variation thumb, to open it full size. Esc closes the Library and returns to Create.",
       },
       {
         type: "p",

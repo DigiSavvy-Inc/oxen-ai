@@ -195,7 +195,8 @@ describe("one gallery panel, two ways in", () => {
   it("opens the library panel from the prompt, on what was open last: a gallery, a collection, or the list", () => {
     expect(composer).toContain('aria-controls="media-library"');
     expect(composer).toContain("onClick={() => props.onGalleryToggle?.()}");
-    expect(sidebar).toContain('<aside className="sidebar" id="media-library">');
+    // Past work is the Library page (#111); the Galleries pane stays the slide-over panel.
+    expect(sidebar).toContain('<aside className={`sidebar${galleriesOpen ? "" : " is-page"}`} id="media-library">');
     expect(app).toContain("onGalleryToggle={toggleGalleryPanel}");
     expect(app).toContain('const galleryPanelOpen = libraryOpen && libraryPane === "galleries";');
     expect(app).toContain("galleryOpen={galleryPanelOpen}");

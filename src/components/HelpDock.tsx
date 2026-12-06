@@ -1,12 +1,58 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { DOC_ARTICLES, DOC_CATEGORIES, filterDocs, type DocCategory } from "../lib/docs";
 
 function isTypingTarget(target: EventTarget | null): boolean {
   return target instanceof HTMLElement && Boolean(target.closest("input, textarea, select, [contenteditable='true']"));
 }
 
-export function HelpDock() {
-  const [open, setOpen] = useState(false);
+/**
+ * The Help trigger: an icon in the rail on desktop and in the phone header. Both open the one
+ * dialog that HelpDock renders.
+ */
+export function HelpButton({
+  open,
+  onOpen,
+  className,
+  children,
+}: {
+  open: boolean;
+  onOpen: () => void;
+  className: string;
+  /** What the button shows; an icon unless given. */
+  children?: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      className={className}
+      aria-haspopup="dialog"
+      aria-expanded={open}
+      aria-label="Help"
+      title="Help (?)"
+      onClick={onOpen}
+    >
+      {children ?? (
+      <svg
+        viewBox="0 0 24 24"
+        width="20"
+        height="20"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <circle cx="12" cy="12" r="9" />
+        <path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6" />
+        <path d="M12 17h.01" />
+      </svg>
+      )}
+    </button>
+  );
+}
+
+export function HelpDock({ open, setOpen }: { open: boolean; setOpen: (open: boolean) => void }) {
   const titleId = useId();
   const searchRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
@@ -22,7 +68,7 @@ export function HelpDock() {
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [setOpen]);
 
   useEffect(() => {
     if (!open) return;
@@ -36,21 +82,10 @@ export function HelpDock() {
     }
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [open]);
+  }, [open, setOpen]);
 
   return (
     <>
-      <button
-        type="button"
-        className="help-fab"
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        aria-label="Help"
-        title="Help (?)"
-        onClick={() => setOpen(true)}
-      >
-        ?
-      </button>
       {open ? (
         <div className="modal-backdrop help-backdrop" onClick={() => setOpen(false)}>
           <div

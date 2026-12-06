@@ -69,6 +69,7 @@ export function IconRail({
   onGalleries,
   onSettings,
   account,
+  help,
   profileSwitch,
 }: {
   logoUrl: string;
@@ -86,6 +87,8 @@ export function IconRail({
   onGalleries: () => void;
   onSettings: () => void;
   account: ReactNode;
+  /** The Help button, above Settings. */
+  help: ReactNode;
   profileSwitch: ComponentProps<typeof ProfileSwitch>;
 }) {
   const here = (view: StudioView) => (current === view ? ("page" as const) : undefined);
@@ -145,6 +148,7 @@ export function IconRail({
         <span>Galleries</span>
       </button>
       <div className="icon-rail-spacer" />
+      {help}
       <button
         type="button"
         className="icon-rail-btn is-icon"

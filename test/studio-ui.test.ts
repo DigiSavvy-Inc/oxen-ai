@@ -1004,7 +1004,10 @@ describe("in-gallery version expand", () => {
     expect(sidebar).toContain(
       'className={`history-tile${selected ? " active" : ""}${expanded ? " is-open" : ""}${inGallery ? " is-gallery" : ""}${batchPicked ? " is-picked" : ""}`}',
     );
-    expect(sidebar).toContain("row.map((batch) => batchTile(batch))");
+    // Grouped by day (#111). An opened set follows its own tile; the dense grid puts it on the
+    // row under that tile at any column count, so tiles are no longer chunked into rows of three.
+    expect(sidebar).toContain("{batchTile(batch)}\n                      {batch.id === expandVisible.expandedId ? rowDetail(batch) : null}");
+    expect(sidebar).not.toContain("chunkBatches");
     expect(sidebar).not.toContain("expandVisible.expandedId ? null");
     expect(sidebar).not.toContain("history-expand-anchor");
     expect(sidebar).not.toContain("selected-collection");
@@ -2026,6 +2029,28 @@ describe("saved prompt controls", () => {
     const composer = readFileSync(new URL("../src/components/Composer.tsx", import.meta.url), "utf8");
     expect(composer).toContain("open={advancedOpen || Boolean(props.advancedBlock)}");
     expect(composer).toMatch(/onToggle=\{[\s\S]*?advancedOpenAfterToggle\(details\.open, Boolean\(props\.advancedBlock\)\)/);
+  });
+
+  it("gives the phone one Settings summary row that opens the same block as a sheet (#111)", () => {
+    const html = renderToStaticMarkup(createElement(Composer, promptProps));
+    // One row under the prompt, collapsed, pointing at the one Settings block (not a second copy).
+    expect(html).toMatch(/<button[^>]*class="builder-settings-summary"[^>]*aria-expanded="false"[^>]*aria-controls="builder-settings"/);
+    expect(html).toContain(">Pick a model<");
+    expect(html.indexOf("builder-settings-summary")).toBeGreaterThan(html.indexOf('class="prompt-drop"'));
+    expect(html.match(/id="builder-settings"/g)).toHaveLength(1);
+    expect(html.match(/>Outputs</g)).toHaveLength(1);
+    expect(html).toContain(">Shot settings<");
+    // A control in Audio and advanced that blocks Generate is flagged on the row; the block opens it.
+    const blocked = renderToStaticMarkup(createElement(Composer, { ...promptProps, advancedBlock: true }));
+    expect(blocked).toContain("builder-settings-summary needs-attention");
+    expect(blocked).toContain("A setting needs attention");
+    const composer = readFileSync(new URL("../src/components/Composer.tsx", import.meta.url), "utf8");
+    const keys = composer.slice(composer.indexOf('id="builder-settings"'), composer.indexOf('className="builder-sheet-head"'));
+    // The sheet claims Esc, or the app's Esc handler would also close an open panel.
+    expect(keys).toContain("event.preventDefault();");
+    expect(keys).toContain("event.stopPropagation();");
+    const css = readFileSync(new URL("../src/index.css", import.meta.url), "utf8");
+    expect(css).toMatch(/\.builder-settings\.is-sheet-open\s*\{[^}]*bottom:\s*var\(--tab-bar-space\)/);
   });
 
   it("keeps the builder header on one row: the project switcher left, Saved prompts and New right", () => {

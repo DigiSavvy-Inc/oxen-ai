@@ -204,7 +204,7 @@ function WaitPanel({ generation }: { generation: Generation }) {
   );
 }
 
-function TagEditor({
+export function TagEditor({
   tags,
   onChange,
 }: {

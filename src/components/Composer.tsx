@@ -59,7 +59,9 @@ import {
   holdPromptAnchor,
   shouldHoldPage,
 } from "../lib/scroll-hold";
-import { advancedOpenAfterToggle } from "../lib/builder";
+import { advancedOpenAfterToggle, settingsSummary } from "../lib/builder";
+import { escapeTaken } from "../lib/escape-layer";
+import { modelLabel } from "../lib/model-menu";
 import { attachSectionCount, attachSections, dropsBefore, sectionMoveTarget, type AttachSectionKind } from "../lib/attach-sections";
 import { copyPromptText, pastedImages } from "../lib/clipboard";
 import { prependMissingBindings, referenceBindingText, referenceRoleTitle } from "../lib/reference-roles";
@@ -404,6 +406,11 @@ export function Composer(props: Props) {
   // A required control in Audio and advanced that blocks Generate keeps it open through the
   // `open` prop below, so no state has to follow the block.
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  // The phone's Shot settings sheet. It holds the same Settings block; desktop never opens it.
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const sheetRef = useRef<HTMLDivElement>(null);
+  const summaryRef = useRef<HTMLButtonElement>(null);
+  const sheetWasOpen = useRef(false);
 
   const selectedModel = props.models.find((item) => item.id === props.model);
   const imageMax = attachKindCap(props.controls, props.mode, "image", selectedModel);
@@ -473,6 +480,20 @@ export function Composer(props: Props) {
       : aspectOptions.length > 0;
   const durationControl =
     props.mode && modeIsVideo(props.mode) ? (props.controls?.duration ?? null) : null;
+  const shotSummary = settingsSummary({
+    model: selectedModel ? modelLabel(selectedModel) : props.model || null,
+    length: durationControl ? (durationLocked ? "auto" : props.duration) : null,
+    aspect: props.mode !== "chat" && showAspect ? (lockedAspect ?? props.aspectRatio) : null,
+    outputs: props.mode !== "chat" ? props.numGenerations : null,
+  });
+
+  // Focus moves into the sheet when it opens, and back to the summary row when it closes.
+  useEffect(() => {
+    if (sheetOpen) sheetRef.current?.focus();
+    else if (sheetWasOpen.current) summaryRef.current?.focus();
+    sheetWasOpen.current = sheetOpen;
+  }, [sheetOpen]);
+
   const billableDuration = durationControl ? durationToSend(props.duration, durationControl) : undefined;
   const cost = estimateGenerationCost({
     pricing: props.controls?.pricing ?? selectedModel?.pricing,
@@ -2009,7 +2030,49 @@ export function Composer(props: Props) {
 
         {props.error ? <div className="error-banner">{props.error}</div> : null}
 
-        <div className="builder-settings" role="group" aria-labelledby="builder-settings-label">
+        {/* The phone shows one summary row; it opens the Settings block below as a sheet. */}
+        <button
+          ref={summaryRef}
+          type="button"
+          className={`builder-settings-summary${props.advancedBlock ? " needs-attention" : ""}`}
+          aria-expanded={sheetOpen}
+          aria-controls="builder-settings"
+          onClick={() => setSheetOpen(true)}
+        >
+          <span className="builder-settings-summary-text">{shotSummary}</span>
+          {props.advancedBlock ? <span className="builder-settings-summary-alert">A setting needs attention</span> : null}
+        </button>
+        {sheetOpen ? (
+          <button
+            type="button"
+            className="builder-sheet-scrim"
+            aria-label="Close shot settings"
+            tabIndex={-1}
+            onClick={() => setSheetOpen(false)}
+          />
+        ) : null}
+        <div
+          ref={sheetRef}
+          id="builder-settings"
+          className={`builder-settings${sheetOpen ? " is-sheet-open" : ""}`}
+          role={sheetOpen ? "dialog" : "group"}
+          aria-modal={sheetOpen || undefined}
+          aria-labelledby={sheetOpen ? "builder-sheet-title" : "builder-settings-label"}
+          tabIndex={sheetOpen ? -1 : undefined}
+          onKeyDown={(event) => {
+            if (!sheetOpen || event.key !== "Escape" || escapeTaken(event.nativeEvent)) return;
+            // Claim the key, or the app's Esc would also close an open panel.
+            event.preventDefault();
+            event.stopPropagation();
+            setSheetOpen(false);
+          }}
+        >
+          <div className="builder-sheet-head">
+            <h2 id="builder-sheet-title">Shot settings</h2>
+            <button type="button" className="ghost-btn" onClick={() => setSheetOpen(false)}>
+              Done
+            </button>
+          </div>
           <span className="builder-label" id="builder-settings-label">
             Settings
           </span>

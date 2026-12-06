@@ -7,6 +7,7 @@ import {
   type DragEvent,
   type KeyboardEvent,
   type MouseEvent,
+  type ReactNode,
   type Ref,
 } from "react";
 import type { MediaRole } from "../../worker/schema";
@@ -41,6 +42,7 @@ import {
   type HistoryGalleryNotice,
 } from "../lib/gallery-history";
 import { writeHistoryDrag } from "../lib/history-drag";
+import { groupBatchesByDay } from "../lib/library-days";
 import type { DeleteScope } from "../lib/media-delete";
 import { prunePicked, selectionInsideGroup, togglePicked } from "../lib/media-selection";
 import type { SlotAddItem, SlotAddNotice, SlotChoice } from "../lib/slot-add";
@@ -228,8 +230,6 @@ const CLOSED_EXPAND: GalleryExpandState = {
   fitOpen: false,
 };
 
-const GALLERY_COLUMNS = 3;
-
 const MEDIA_FILTERS: { id: LibraryMediaFilter; label: string }[] = [
   { id: "", label: "All" },
   { id: "image", label: "Images" },
@@ -252,14 +252,6 @@ function emptyLibraryMessage(
   if (kind) return `No ${kind} yet.`;
   if (appliedTag.trim()) return "No media with that tag.";
   return "No generations yet. Write a prompt and hit Generate — jobs run through Oxen's async queue.";
-}
-
-function chunkBatches<T>(items: T[], size = GALLERY_COLUMNS): T[][] {
-  const rows: T[][] = [];
-  for (let index = 0; index < items.length; index += size) {
-    rows.push(items.slice(index, index + size));
-  }
-  return rows;
 }
 
 export function Sidebar({
@@ -347,6 +339,9 @@ export function Sidebar({
   onManagingGallery,
   pane,
   onPaneChange,
+  detail,
+  attachedCount = 0,
+  onBackToCreate,
 }: {
   logoUrl: string;
   generations: Generation[];
@@ -441,6 +436,12 @@ export function Sidebar({
   onManagingGallery: (value: boolean) => void;
   pane: "history" | "galleries";
   onPaneChange: (pane: "history" | "galleries") => void;
+  /** The Library page's detail panel: the selected item, or a line asking for one. */
+  detail?: ReactNode;
+  /** How many files are on the generation, so Attach on the page visibly lands somewhere. */
+  attachedCount?: number;
+  /** Back to Create with the composer as it is; it does not start new. */
+  onBackToCreate?: () => void;
 }) {
   const pagingKey = `${page}\0${appliedTag}\0${media}`;
   const [pageDraft, setPageDraft] = useState(String(page));
@@ -454,6 +455,7 @@ export function Sidebar({
   const historyRef = useRef<HTMLDivElement>(null);
   const previews = useMemo(() => suggestTags(allTags, tagInput), [allTags, tagInput]);
   const batches = useMemo(() => groupGenerationBatches(generations), [generations]);
+  const days = useMemo(() => groupBatchesByDay(batches), [batches]);
   const readyAll = useMemo(() => completedMedia(generations), [generations]);
   const galleryKeySet = useMemo(() => new Set(galleryItems.map((item) => item.key)), [galleryItems]);
   const galleryDetail = galleriesOpen && managingGallery && Boolean(galleryId);
@@ -646,7 +648,7 @@ export function Sidebar({
             onPointerDown={notePointer}
             onDragStart={(event) => rememberHistoryDrag(event, batch.items)}
             onDragEnd={finishHistoryDrag}
-            aria-expanded={createGalleryOpen ? undefined : expanded}
+            aria-expanded={createGalleryOpen || !multi ? undefined : expanded}
             aria-pressed={createGalleryOpen ? inGallery : undefined}
             aria-label={
               createGalleryOpen
@@ -672,13 +674,19 @@ export function Sidebar({
                   onToggleHistory(batch.items);
                   return;
                 }
-                commit({
-                  type: "tile",
-                  batchId: batch.id,
-                  count: batch.items.length,
-                  openId,
-                  mediaType,
-                });
+                // Only a run with several outputs opens its set in the grid. A single output
+                // is shown in the detail panel (the peek on a phone) and the grid stays put.
+                if (multi || expanded) {
+                  commit({
+                    type: "tile",
+                    batchId: batch.id,
+                    count: batch.items.length,
+                    openId,
+                    mediaType,
+                  });
+                }
+                // The detail panel (the peek on a phone) shows what was clicked.
+                onSelect(openId);
               });
             }}
           >
@@ -716,16 +724,277 @@ export function Sidebar({
     );
   }
 
-  return (
-    <aside className="sidebar" id="media-library">
-      <div className="sidebar-header">
-        <div className="brand">
-          <img className={brandMarkClass(logoUrl)} src={logoUrl} alt="" />
-          <div className="brand-copy">
-            <strong>Library</strong>
-            <span>{galleriesOpen ? "Galleries" : "Past work"}</span>
+  function rowDetail(openBatch: GenerationBatch) {
+    const preview =
+      openBatch.items.find((item) => item.id === expandVisible.previewId) ?? openBatch.items[0] ?? null;
+    if (!preview) return null;
+    const readyInGroup = completedMedia(openBatch.items);
+    const canFit = canOpenFit(preview);
+    return (
+      <div className="history-row-detail" ref={expandedTileRef} key={`${openBatch.id}-detail`}>
+        <div className="history-expand">
+          <div className="history-expand-frame">
+            {canFit && preview.mediaType !== "video" ? (
+              <button
+                type="button"
+                className="history-expand-preview"
+                draggable={historyItemsForGallery([preview]).length > 0}
+                onPointerDown={notePointer}
+                onDragStart={(event) => rememberHistoryDrag(event, [preview])}
+                onDragEnd={finishHistoryDrag}
+                aria-label={createGalleryOpen ? "Add preview to gallery" : "View full size"}
+                aria-pressed={
+                  createGalleryOpen ? historyKeySelected(galleryKeySet, [preview]) : undefined
+                }
+                data-preview-id={preview.id}
+                onClick={(event) => {
+                  historyClick(event, () => {
+                    if (createGalleryOpen) {
+                      onToggleHistory([preview]);
+                      return;
+                    }
+                    commit({ type: "preview" });
+                  });
+                }}
+              >
+                <div className="history-tile-media">
+                  <PreviewFace item={preview} />
+                </div>
+              </button>
+            ) : (
+              <div
+                className={`history-expand-preview${
+                  preview.mediaType === "video" && preview.resultUrl ? " is-video" : ""
+                }`}
+                data-preview-id={preview.id}
+                draggable={
+                  preview.mediaType === "video" && preview.resultUrl
+                    ? historyItemsForGallery([preview]).length > 0
+                    : undefined
+                }
+                data-gallery-pick={createGalleryOpen ? "true" : undefined}
+                aria-label={
+                  preview.mediaType === "video" && preview.resultUrl
+                    ? createGalleryOpen
+                      ? "Add preview to gallery"
+                      : "Play video"
+                    : undefined
+                }
+                aria-pressed={
+                  preview.mediaType === "video" && preview.resultUrl && createGalleryOpen
+                    ? historyKeySelected(galleryKeySet, [preview])
+                    : undefined
+                }
+                onPointerDown={
+                  preview.mediaType === "video" && preview.resultUrl ? notePointer : undefined
+                }
+                onDragStart={
+                  preview.mediaType === "video" && preview.resultUrl
+                    ? (event) => {
+                        const target = event.target;
+                        if (target instanceof Element && target.closest(".video-player-bar, .history-video-hit")) {
+                          event.preventDefault();
+                          return;
+                        }
+                        rememberHistoryDrag(event, [preview]);
+                      }
+                    : undefined
+                }
+                onDragEnd={
+                  preview.mediaType === "video" && preview.resultUrl ? finishHistoryDrag : undefined
+                }
+                onClick={
+                  preview.mediaType === "video" && preview.resultUrl
+                    ? (event) => {
+                        const target = event.target;
+                        if (target instanceof Element && target.closest(".video-player-bar")) return;
+                        historyClick(event, () => {
+                          if (createGalleryOpen) {
+                            onToggleHistory([preview]);
+                            return;
+                          }
+                          const node = enlargedVideoRef.current;
+                          if (!node) return;
+                          togglePlayback(node);
+                        });
+                      }
+                    : undefined
+                }
+                onKeyDown={
+                  preview.mediaType === "video" && preview.resultUrl
+                    ? (event: KeyboardEvent<HTMLDivElement>) => {
+                        const target = event.target;
+                        if (target instanceof Element && target.closest(".video-player-bar")) return;
+                        if (event.key !== "Enter" && event.key !== " ") return;
+                        event.preventDefault();
+                        event.currentTarget.click();
+                      }
+                    : undefined
+                }
+              >
+                <div className="history-tile-media">
+                  <PreviewFace
+                    item={preview}
+                    videoRef={preview.mediaType === "video" ? enlargedVideoRef : undefined}
+                  />
+                </div>
+              </div>
+            )}
+            {preview.status === "succeeded" && preview.resultUrl ? (
+              <div className="media-actions">
+                <DownloadButton
+                  label="Download"
+                  onDownload={() =>
+                    void downloadMedia(
+                      preview.resultUrl ?? "",
+                      downloadFilename(preview),
+                    )
+                  }
+                />
+                {readyInGroup.length > 1 ? (
+                  <DownloadButton
+                    className="media-download-all"
+                    caption="All"
+                    label={`Download all ${readyInGroup.length} completed`}
+                    onDownload={() => void downloadAllMedia(readyInGroup)}
+                  />
+                ) : null}
+              </div>
+            ) : null}
+            <label className="gallery-select history-select">
+              <input
+                type="checkbox"
+                checked={livePicked.includes(preview.id)}
+                aria-label={
+                  openBatch.items.length > 1
+                    ? `Select variation ${openBatch.items.findIndex((entry) => entry.id === preview.id) + 1}`
+                    : "Select this one"
+                }
+                onChange={() => toggleIds([preview.id])}
+              />
+            </label>
+            {canFit && preview.mediaType !== "video" ? <ExpandCorners /> : null}
           </div>
+          {openBatch.items.length > 1 ? (
+            <div className="history-expand-versions" role="list" aria-label="Versions">
+              {versionsBesidePreview(openBatch.items, preview.id).map((item) => {
+                const index = openBatch.items.findIndex((entry) => entry.id === item.id);
+                return (
+                  <div key={item.id} className="history-version-wrap" role="listitem">
+                  <button
+                    type="button"
+                    draggable={historyItemsForGallery([item]).length > 0}
+                    onPointerDown={notePointer}
+                    onDragStart={(event) => rememberHistoryDrag(event, [item])}
+                    onDragEnd={finishHistoryDrag}
+                    className={`history-version${
+                      createGalleryOpen && historyKeySelected(galleryKeySet, [item]) ? " is-gallery" : ""
+                    }`}
+                    aria-label={
+                      createGalleryOpen
+                        ? historyKeySelected(galleryKeySet, [item])
+                          ? `Remove variation ${index + 1} from gallery`
+                          : `Add variation ${index + 1} to gallery`
+                        : `Show variation ${index + 1}`
+                    }
+                    aria-pressed={
+                      createGalleryOpen ? historyKeySelected(galleryKeySet, [item]) : undefined
+                    }
+                    onClick={(event) => {
+                      historyClick(event, () => {
+                        if (createGalleryOpen) {
+                          onToggleHistory([item]);
+                          return;
+                        }
+                        commit({ type: "version", versionId: item.id });
+                        onSelect(item.id);
+                      });
+                    }}
+                  >
+                    <div className="history-tile-media">
+                      <TileFace item={item} />
+                    </div>
+                  </button>
+                  <label className="gallery-select history-select">
+                    <input
+                      type="checkbox"
+                      checked={livePicked.includes(item.id)}
+                      aria-label={`Select variation ${index + 1}`}
+                      onChange={() => toggleIds([item.id])}
+                    />
+                  </label>
+                  </div>
+                );
+              })}
+            </div>
+          ) : null}
+          {preview.prompt || preview.model ? (
+            <ExpandPrompt
+              prompt={preview.prompt ?? ""}
+              written={preview.writtenPrompt}
+              model={preview.model}
+              mode={preview.mode}
+              providerText={generationProviderText(preview, providerNames === true)}
+            />
+          ) : null}
+          {expandVisible.fitOpen && canFit && preview.resultUrl ? (
+            <FullSizeMedia
+              src={preview.resultUrl}
+              alt={preview.prompt || "Library item"}
+              slides={fitSlides(openBatch.items)}
+              activeId={preview.id}
+              onSlide={(id) => commit({ type: "version", versionId: id })}
+              onClose={() => commit({ type: "close-fit" })}
+            />
+          ) : null}
         </div>
+        <HistoryGroupBar
+          items={openBatch.items}
+          shown={preview}
+          picked={livePicked}
+          onPickGroup={pickGroup}
+          attachedIds={attachedIds}
+          attachSupported={attachSupported}
+          onAttach={onAttach}
+          summaries={gallerySummaries}
+          onAdd={onHistoryAddToGallery}
+          onCreate={onHistoryCreateGallery}
+          slotChoices={slotChoices}
+          onAddToSlot={onAddToSlot}
+          onCreateSlot={onCreateSlot}
+          onDelete={onDelete ? deleteIds : undefined}
+          projects={projects}
+          onAssignProject={onAssignProject}
+          onCountRuns={onCountRuns}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <aside className={`sidebar${galleriesOpen ? "" : " is-page"}`} id="media-library">
+      <div className="sidebar-header">
+        {galleriesOpen ? (
+          <div className="brand">
+            <img className={brandMarkClass(logoUrl)} src={logoUrl} alt="" />
+            <div className="brand-copy">
+              <strong>Library</strong>
+              <span>Galleries</span>
+            </div>
+          </div>
+        ) : (
+          <div className="library-page-title">
+            <h1>Library</h1>
+            {attachedCount > 0 && onBackToCreate ? (
+              <p className="library-attached" role="status">
+                Attached {attachedCount} ·{" "}
+                <button type="button" className="library-back" onClick={onBackToCreate}>
+                  Back to Create
+                </button>
+              </p>
+            ) : null}
+          </div>
+        )}
         <div className="sidebar-header-actions">
           <button
             type="button"
@@ -940,6 +1209,8 @@ export function Sidebar({
         ) : null}
       </div>
 
+      <div className="library-page-body">
+      <div className="library-page-main">
       {livePicked.length > 0 && !groupOwnsPicks ? (
         <div className="history-bulk">
           <span className="gallery-bulk-count">
@@ -1002,271 +1273,34 @@ export function Sidebar({
       ) : null}
 
       <div className="history" ref={historyRef}>
-        <div className="history-grid">
           {loading && batches.length === 0 ? (
-            <div className="history-empty">
-              <Loader size="md" label="Loading library…" />
+            <div className="history-grid">
+              <div className="history-empty">
+                <Loader size="md" label="Loading library…" />
+              </div>
             </div>
           ) : batches.length === 0 ? (
-            <div className="history-empty">
-              {emptyLibraryMessage(appliedTag, media, loadError)}
+            <div className="history-grid">
+              <div className="history-empty">
+                {emptyLibraryMessage(appliedTag, media, loadError)}
+              </div>
             </div>
           ) : (
-            chunkBatches(batches).map((row) => {
-              const openBatch = row.find((batch) => batch.id === expandVisible.expandedId) ?? null;
-              const preview = openBatch
-                ? (openBatch.items.find((item) => item.id === expandVisible.previewId) ??
-                  openBatch.items[0] ??
-                  null)
-                : null;
-              const readyInGroup = openBatch ? completedMedia(openBatch.items) : [];
-              const canFit = canOpenFit(preview);
-              return (
-                <Fragment key={row.map((batch) => batch.id).join(":")}>
-                  {row.map((batch) => batchTile(batch))}
-                  {openBatch && preview ? (
-                    <div className="history-row-detail" ref={expandedTileRef} key={`${openBatch.id}-detail`}>
-                      <div className="history-expand">
-                        <div className="history-expand-frame">
-                          {canFit && preview.mediaType !== "video" ? (
-                            <button
-                              type="button"
-                              className="history-expand-preview"
-                              draggable={historyItemsForGallery([preview]).length > 0}
-                              onPointerDown={notePointer}
-                              onDragStart={(event) => rememberHistoryDrag(event, [preview])}
-                              onDragEnd={finishHistoryDrag}
-                              aria-label={createGalleryOpen ? "Add preview to gallery" : "View full size"}
-                              aria-pressed={
-                                createGalleryOpen ? historyKeySelected(galleryKeySet, [preview]) : undefined
-                              }
-                              data-preview-id={preview.id}
-                              onClick={(event) => {
-                                historyClick(event, () => {
-                                  if (createGalleryOpen) {
-                                    onToggleHistory([preview]);
-                                    return;
-                                  }
-                                  commit({ type: "preview" });
-                                });
-                              }}
-                            >
-                              <div className="history-tile-media">
-                                <PreviewFace item={preview} />
-                              </div>
-                            </button>
-                          ) : (
-                            <div
-                              className={`history-expand-preview${
-                                preview.mediaType === "video" && preview.resultUrl ? " is-video" : ""
-                              }`}
-                              data-preview-id={preview.id}
-                              draggable={
-                                preview.mediaType === "video" && preview.resultUrl
-                                  ? historyItemsForGallery([preview]).length > 0
-                                  : undefined
-                              }
-                              data-gallery-pick={createGalleryOpen ? "true" : undefined}
-                              aria-label={
-                                preview.mediaType === "video" && preview.resultUrl
-                                  ? createGalleryOpen
-                                    ? "Add preview to gallery"
-                                    : "Play video"
-                                  : undefined
-                              }
-                              aria-pressed={
-                                preview.mediaType === "video" && preview.resultUrl && createGalleryOpen
-                                  ? historyKeySelected(galleryKeySet, [preview])
-                                  : undefined
-                              }
-                              onPointerDown={
-                                preview.mediaType === "video" && preview.resultUrl ? notePointer : undefined
-                              }
-                              onDragStart={
-                                preview.mediaType === "video" && preview.resultUrl
-                                  ? (event) => {
-                                      const target = event.target;
-                                      if (target instanceof Element && target.closest(".video-player-bar, .history-video-hit")) {
-                                        event.preventDefault();
-                                        return;
-                                      }
-                                      rememberHistoryDrag(event, [preview]);
-                                    }
-                                  : undefined
-                              }
-                              onDragEnd={
-                                preview.mediaType === "video" && preview.resultUrl ? finishHistoryDrag : undefined
-                              }
-                              onClick={
-                                preview.mediaType === "video" && preview.resultUrl
-                                  ? (event) => {
-                                      const target = event.target;
-                                      if (target instanceof Element && target.closest(".video-player-bar")) return;
-                                      historyClick(event, () => {
-                                        if (createGalleryOpen) {
-                                          onToggleHistory([preview]);
-                                          return;
-                                        }
-                                        const node = enlargedVideoRef.current;
-                                        if (!node) return;
-                                        togglePlayback(node);
-                                      });
-                                    }
-                                  : undefined
-                              }
-                              onKeyDown={
-                                preview.mediaType === "video" && preview.resultUrl
-                                  ? (event: KeyboardEvent<HTMLDivElement>) => {
-                                      const target = event.target;
-                                      if (target instanceof Element && target.closest(".video-player-bar")) return;
-                                      if (event.key !== "Enter" && event.key !== " ") return;
-                                      event.preventDefault();
-                                      event.currentTarget.click();
-                                    }
-                                  : undefined
-                              }
-                            >
-                              <div className="history-tile-media">
-                                <PreviewFace
-                                  item={preview}
-                                  videoRef={preview.mediaType === "video" ? enlargedVideoRef : undefined}
-                                />
-                              </div>
-                            </div>
-                          )}
-                          {preview.status === "succeeded" && preview.resultUrl ? (
-                            <div className="media-actions">
-                              <DownloadButton
-                                label="Download"
-                                onDownload={() =>
-                                  void downloadMedia(
-                                    preview.resultUrl ?? "",
-                                    downloadFilename(preview),
-                                  )
-                                }
-                              />
-                              {readyInGroup.length > 1 ? (
-                                <DownloadButton
-                                  className="media-download-all"
-                                  caption="All"
-                                  label={`Download all ${readyInGroup.length} completed`}
-                                  onDownload={() => void downloadAllMedia(readyInGroup)}
-                                />
-                              ) : null}
-                            </div>
-                          ) : null}
-                          <label className="gallery-select history-select">
-                            <input
-                              type="checkbox"
-                              checked={livePicked.includes(preview.id)}
-                              aria-label={
-                                openBatch.items.length > 1
-                                  ? `Select variation ${openBatch.items.findIndex((entry) => entry.id === preview.id) + 1}`
-                                  : "Select this one"
-                              }
-                              onChange={() => toggleIds([preview.id])}
-                            />
-                          </label>
-                          {canFit && preview.mediaType !== "video" ? <ExpandCorners /> : null}
-                        </div>
-                        {openBatch.items.length > 1 ? (
-                          <div className="history-expand-versions" role="list" aria-label="Versions">
-                            {versionsBesidePreview(openBatch.items, preview.id).map((item) => {
-                              const index = openBatch.items.findIndex((entry) => entry.id === item.id);
-                              return (
-                                <div key={item.id} className="history-version-wrap" role="listitem">
-                                <button
-                                  type="button"
-                                  draggable={historyItemsForGallery([item]).length > 0}
-                                  onPointerDown={notePointer}
-                                  onDragStart={(event) => rememberHistoryDrag(event, [item])}
-                                  onDragEnd={finishHistoryDrag}
-                                  className={`history-version${
-                                    createGalleryOpen && historyKeySelected(galleryKeySet, [item]) ? " is-gallery" : ""
-                                  }`}
-                                  aria-label={
-                                    createGalleryOpen
-                                      ? historyKeySelected(galleryKeySet, [item])
-                                        ? `Remove variation ${index + 1} from gallery`
-                                        : `Add variation ${index + 1} to gallery`
-                                      : `Show variation ${index + 1}`
-                                  }
-                                  aria-pressed={
-                                    createGalleryOpen ? historyKeySelected(galleryKeySet, [item]) : undefined
-                                  }
-                                  onClick={(event) => {
-                                    historyClick(event, () => {
-                                      if (createGalleryOpen) {
-                                        onToggleHistory([item]);
-                                        return;
-                                      }
-                                      commit({ type: "version", versionId: item.id });
-                                    });
-                                  }}
-                                >
-                                  <div className="history-tile-media">
-                                    <TileFace item={item} />
-                                  </div>
-                                </button>
-                                <label className="gallery-select history-select">
-                                  <input
-                                    type="checkbox"
-                                    checked={livePicked.includes(item.id)}
-                                    aria-label={`Select variation ${index + 1}`}
-                                    onChange={() => toggleIds([item.id])}
-                                  />
-                                </label>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        ) : null}
-                        {preview.prompt || preview.model ? (
-                          <ExpandPrompt
-                            prompt={preview.prompt ?? ""}
-                            written={preview.writtenPrompt}
-                            model={preview.model}
-                            mode={preview.mode}
-                            providerText={generationProviderText(preview, providerNames === true)}
-                          />
-                        ) : null}
-                        {expandVisible.fitOpen && canFit && preview.resultUrl ? (
-                          <FullSizeMedia
-                            src={preview.resultUrl}
-                            alt={preview.prompt || "Library item"}
-                            slides={fitSlides(openBatch.items)}
-                            activeId={preview.id}
-                            onSlide={(id) => commit({ type: "version", versionId: id })}
-                            onClose={() => commit({ type: "close-fit" })}
-                          />
-                        ) : null}
-                      </div>
-                      <HistoryGroupBar
-                        items={openBatch.items}
-                        shown={preview}
-                        picked={livePicked}
-                        onPickGroup={pickGroup}
-                        attachedIds={attachedIds}
-                        attachSupported={attachSupported}
-                        onAttach={onAttach}
-                        summaries={gallerySummaries}
-                        onAdd={onHistoryAddToGallery}
-                        onCreate={onHistoryCreateGallery}
-                        slotChoices={slotChoices}
-                        onAddToSlot={onAddToSlot}
-                        onCreateSlot={onCreateSlot}
-                        onDelete={onDelete ? deleteIds : undefined}
-                        projects={projects}
-                        onAssignProject={onAssignProject}
-                        onCountRuns={onCountRuns}
-                      />
-                    </div>
-                  ) : null}
-                </Fragment>
-              );
-            })
+            days.map((day) => (
+              <section key={day.key} className="history-day">
+                <h2 className="history-day-head">{day.label}</h2>
+                {/* Dense flow: an opened set spans the row under its tile, whatever the column count. */}
+                <div className="history-grid">
+                  {day.batches.map((batch) => (
+                    <Fragment key={batch.id}>
+                      {batchTile(batch)}
+                      {batch.id === expandVisible.expandedId ? rowDetail(batch) : null}
+                    </Fragment>
+                  ))}
+                </div>
+              </section>
+            ))
           )}
-        </div>
       </div>
       {pageCount > 1 ? (
         <nav className="history-pager" aria-label="Library pages">
@@ -1325,6 +1359,9 @@ export function Sidebar({
           </button>
         </nav>
       ) : null}
+      </div>
+      {detail}
+      </div>
       </>
       ) : null}
     </aside>

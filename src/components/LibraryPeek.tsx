@@ -12,7 +12,8 @@ import { ExpandCorners, FullSizeMedia, type FitSlide } from "./FullSizeMedia";
 import { LastFrameStill } from "./LastFrameStill";
 import { Loader } from "./Loader";
 import { PanelPlaceSwitch } from "./PanelPlace";
-import { elsewhereLabel, generationProviderText } from "../lib/providers";
+import { elsewhereLabel, generationProviderText, recordCostLabel } from "../lib/providers";
+import { TagEditor } from "./Canvas";
 
 function fitSlides(variants: Generation[]): FitSlide[] {
   return variants.flatMap((item) => {
@@ -98,6 +99,7 @@ export function LibraryPeek({
   onSelectVariant,
   onDownload,
   onRemove,
+  onTagsChange,
   providerNames = false,
 }: {
   /** More than one provider key is saved, so Oxen runs are named too (#92). */
@@ -111,6 +113,8 @@ export function LibraryPeek({
   onSelectVariant: (id: string) => void;
   onDownload?: () => void;
   onRemove?: (ids: string[], scope: DeleteScope) => void;
+  /** Tags on this run, edited here as on the canvas. */
+  onTagsChange?: (id: string, tags: string[]) => void;
 }) {
   const label = MODE_LABELS[generation.mode as GenerationMode] || generation.mode;
   const ready = Boolean(libraryRefFromGeneration(generation));
@@ -119,6 +123,8 @@ export function LibraryPeek({
   const showStrip = variants.length > 1;
   const [fitOpen, setFitOpen] = useState(false);
   const slides = fitSlides(variants);
+  // A generation keeps only the real charge; the estimate shown before a run is not stored with it.
+  const cost = recordCostLabel({ estimate: null, actual: generation.actualCostUsd ?? null });
   const kindLabel =
     generation.mediaType === "video"
       ? "video"
@@ -141,6 +147,7 @@ export function LibraryPeek({
           {generationProviderText(generation, providerNames) ? (
             <small className="library-peek-provider">{generationProviderText(generation, providerNames)}</small>
           ) : null}
+          {cost ? <small className="library-peek-cost">Cost {cost}</small> : null}
         </div>
         <div className="library-peek-tools">
           <PanelPlaceSwitch />
@@ -250,8 +257,14 @@ export function LibraryPeek({
             onSlide={onSelectVariant}
           />
         ) : null}
-        {onDownload || onRemove ? (
-          <div className="library-peek-tools">
+        <div className="library-peek-tools">
+            {/* Slots for #99, as under the result. */}
+            <button type="button" className="ghost-btn" disabled title="Coming with #99">
+              Extend
+            </button>
+            <button type="button" className="ghost-btn" disabled title="Coming with #99">
+              Edit
+            </button>
             {onDownload && generation.resultUrl ? (
               <button type="button" className="ghost-btn" onClick={onDownload}>
                 Download
@@ -265,10 +278,12 @@ export function LibraryPeek({
                 onChoose={(scope) => onRemove([generation.id], scope)}
               />
             ) : null}
-          </div>
-        ) : null}
+        </div>
         {generation.prompt ? (
           <CopyPrompt prompt={generation.prompt} className="library-peek-prompt" />
+        ) : null}
+        {onTagsChange ? (
+          <TagEditor tags={generation.tags ?? []} onChange={(tags) => onTagsChange(generation.id, tags)} />
         ) : null}
       </div>
     </aside>
