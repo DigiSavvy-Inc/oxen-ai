@@ -3,7 +3,7 @@ import { creditMeterLabel, creditMeterParts } from "../lib/credit-meter";
 
 /**
  * Buy Credits with the live balance. `providerName` is set when the balance shown is not Oxen's,
- * so it reads "VideoRouter · $14.52" and never leaves someone guessing whose money it is.
+ * so it reads "Buy Credits · VideoRouter $14.52" and never leaves someone guessing whose money it is.
  */
 export function CreditMeter({
   credits,

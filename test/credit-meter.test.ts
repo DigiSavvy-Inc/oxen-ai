@@ -29,7 +29,8 @@ describe("creditMeterLabel", () => {
   });
 
   it("names another provider beside its own balance", () => {
-    expect(creditMeterLabel(balance(14.52), "VideoRouter")).toBe("VideoRouter · $14.52");
+    // The control always says Buy Credits; the provider goes next to its balance.
+    expect(creditMeterLabel(balance(14.52), "VideoRouter")).toBe("Buy Credits · VideoRouter $14.52");
   });
 });
 
