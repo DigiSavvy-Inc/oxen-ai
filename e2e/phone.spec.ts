@@ -238,3 +238,36 @@ test.describe("on a touch phone", () => {
     await expectFullScreen(page, panel);
   });
 });
+
+// The tab bar is fixed to the bottom of a phone. Scrolled to the end, or scrolled just far enough
+// to show it, Generate sits above the tab bar, so a tap reaches Generate and not the tab bar (#107).
+test("on a phone the tab bar never covers Generate", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 760 });
+  await page.goto("/");
+  const generate = page.locator(".builder-foot .primary-btn");
+  await expect(generate).toBeVisible();
+  const tabBar = page.getByRole("navigation", { name: "Studio" });
+
+  const expectAboveTabBar = async () => {
+    const bar = (await tabBar.boundingBox())!;
+    const box = (await generate.boundingBox())!;
+    expect(box.y + box.height).toBeLessThanOrEqual(bar.y + 0.5);
+    const reached = await generate.evaluate((button) => {
+      const rect = button.getBoundingClientRect();
+      const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+      return Boolean(hit && button.contains(hit));
+    });
+    expect(reached).toBe(true);
+  };
+
+  await page.locator(".main").evaluate((main) => {
+    main.scrollTop = main.scrollHeight;
+  });
+  await expectAboveTabBar();
+
+  await page.locator(".main").evaluate((main) => {
+    main.scrollTop = 0;
+  });
+  await generate.evaluate((button) => button.scrollIntoView({ block: "nearest" }));
+  await expectAboveTabBar();
+});

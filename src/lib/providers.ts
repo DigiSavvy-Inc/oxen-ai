@@ -74,7 +74,7 @@ export function providerVoiceBlock(
   voice: string,
 ): string | null {
   return providerRequiresVoice(controls) && !voice.trim()
-    ? "This speech model needs a voice. Enter the voice id next to Count."
+    ? "This speech model needs a voice. Enter the voice id under Audio and advanced."
     : null;
 }
 
