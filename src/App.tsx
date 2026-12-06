@@ -212,6 +212,13 @@ import {
 } from "../worker/project-prompts";
 import { JOB_PROMPT_MAX } from "../worker/job-record";
 import { DEFAULT_HISTORY_PAGE_SIZE } from "../worker/history-page-size";
+import {
+  EMPTY_LIBRARY_FEED,
+  feedWithFirstPage,
+  feedWithPage,
+  libraryHasMore,
+  type LibraryFeed,
+} from "./lib/library-feed";
 import { DEFAULT_VIDEO_THUMB_SECONDS } from "../worker/video-thumb";
 import { deliveryForRun } from "./lib/model-prompt";
 import { ASSIGN_PROJECT_CHUNK, assignNoticeText, chunkByRun, mergeAssignResults } from "./lib/project-assign";
@@ -488,10 +495,21 @@ export default function App() {
   const [peekId, setPeekId] = useState<string | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
   const [libraryLoading, setLibraryLoading] = useState(false);
-  const [libraryItems, setLibraryItems] = useState<Generation[]>([]);
-  const [libraryTotal, setLibraryTotal] = useState(0);
+  /** Every Library page loaded so far, appended as the grid scrolls (#116). */
+  const [libraryFeed, setLibraryFeed] = useState<LibraryFeed>(EMPTY_LIBRARY_FEED);
+  const libraryItems = libraryFeed.items;
+  const setLibraryItems = useCallback(
+    (update: (rows: Generation[]) => Generation[]) =>
+      setLibraryFeed((feed) => ({ ...feed, items: update(feed.items) })),
+    [],
+  );
+  const [libraryMoreLoading, setLibraryMoreLoading] = useState(false);
+  const [libraryMoreError, setLibraryMoreError] = useState(false);
+  /** The one Library request in flight; a newer page 1 read aborts it. */
+  const libraryRequest = useRef<AbortController | null>(null);
+  /** The filters page 1 was last read for; a change clears the grid instead of keeping it. */
+  const libraryFeedKey = useRef<string | null>(null);
   const [libraryTags, setLibraryTags] = useState<string[]>([]);
-  const [libraryPage, setLibraryPage] = useState(1);
   const [libraryTagInput, setLibraryTagInput] = useState("");
   const [libraryTag, setLibraryTag] = useState("");
   const [libraryMedia, setLibraryMedia] = useState<LibraryMediaFilter>("");
@@ -685,19 +703,86 @@ export default function App() {
 
   const historyPageSize = settings?.historyPageSize ?? DEFAULT_HISTORY_PAGE_SIZE;
 
-  const refreshLibrary = useCallback(async (signal?: AbortSignal) => {
-    const data = await api.listGenerations("library", {
-      signal,
-      page: libraryPage,
-      pageSize: historyPageSize,
-      tag: libraryTag,
-      media: libraryMedia,
-    });
-    setLibraryItems(data.generations);
-    setLibraryTotal(data.total ?? data.generations.length);
-    setLibraryTags(data.tags ?? []);
-    setGenerations((prev) => mergeGenerations(prev, data.generations));
-  }, [historyPageSize, libraryMedia, libraryPage, libraryTag]);
+  const libraryFilterKey = `${libraryTag}\0${libraryMedia}\0${historyPageSize}`;
+
+  /**
+   * Reads Library page 1 (#116). New filters clear the grid first. After a delete or a run the loaded
+   * tiles stay when page 1 still starts the same way, and the list starts over when it does not.
+   * Whatever Library request was in flight is dropped, so only one is ever running.
+   */
+  const refreshLibrary = useCallback(async () => {
+    libraryRequest.current?.abort();
+    const controller = new AbortController();
+    libraryRequest.current = controller;
+    const timer = window.setTimeout(() => controller.abort(), LIBRARY_LOAD_TIMEOUT_MS);
+    if (libraryFeedKey.current !== libraryFilterKey) setLibraryFeed(EMPTY_LIBRARY_FEED);
+    libraryFeedKey.current = libraryFilterKey;
+    setLibraryLoading(true);
+    setLibraryError(null);
+    setLibraryMoreLoading(false);
+    setLibraryMoreError(false);
+    try {
+      const data = await api.listGenerations("library", {
+        signal: controller.signal,
+        page: 1,
+        pageSize: historyPageSize,
+        tag: libraryTag,
+        media: libraryMedia,
+      });
+      if (libraryRequest.current !== controller) return;
+      const total = data.total ?? data.generations.length;
+      setLibraryFeed((feed) => feedWithFirstPage(feed, data.generations, total, historyPageSize));
+      setLibraryTags(data.tags ?? []);
+      setGenerations((prev) => mergeGenerations(prev, data.generations));
+    } catch (err) {
+      if (libraryRequest.current !== controller) return;
+      const message = controller.signal.aborted
+        ? "Library took too long to load."
+        : err instanceof Error
+          ? err.message
+          : "Failed to load library";
+      setLibraryError(message);
+      setError(message);
+    } finally {
+      window.clearTimeout(timer);
+      if (libraryRequest.current === controller) {
+        libraryRequest.current = null;
+        setLibraryLoading(false);
+      }
+    }
+  }, [historyPageSize, libraryFilterKey, libraryMedia, libraryTag]);
+
+  /** The next Library page, appended under the grid; skipped while any Library request is running. */
+  const loadMoreLibrary = useCallback(async () => {
+    if (libraryRequest.current || !libraryHasMore(libraryFeed, historyPageSize)) return;
+    const page = libraryFeed.next;
+    const controller = new AbortController();
+    libraryRequest.current = controller;
+    const timer = window.setTimeout(() => controller.abort(), LIBRARY_LOAD_TIMEOUT_MS);
+    setLibraryMoreLoading(true);
+    setLibraryMoreError(false);
+    try {
+      const data = await api.listGenerations("library", {
+        signal: controller.signal,
+        page,
+        pageSize: historyPageSize,
+        tag: libraryTag,
+        media: libraryMedia,
+      });
+      if (libraryRequest.current !== controller) return;
+      setLibraryFeed((feed) => feedWithPage(feed, page, data.generations, data.total ?? feed.total));
+      setGenerations((prev) => mergeGenerations(prev, data.generations));
+    } catch {
+      if (libraryRequest.current !== controller) return;
+      setLibraryMoreError(true);
+    } finally {
+      window.clearTimeout(timer);
+      if (libraryRequest.current === controller) {
+        libraryRequest.current = null;
+        setLibraryMoreLoading(false);
+      }
+    }
+  }, [historyPageSize, libraryFeed, libraryMedia, libraryTag]);
 
   async function replaceProfileMedia() {
     const [active, library, galleries, projectList, slotList] = await Promise.all([
@@ -715,10 +800,16 @@ export default function App() {
       merged.push(item);
     }
     setGenerations(merged);
-    setLibraryItems(library.generations);
-    setLibraryTotal(library.total ?? library.generations.length);
+    libraryRequest.current?.abort();
+    libraryRequest.current = null;
+    libraryFeedKey.current = `\0\0${historyPageSize}`;
+    setLibraryFeed(
+      feedWithPage(EMPTY_LIBRARY_FEED, 1, library.generations, library.total ?? library.generations.length),
+    );
+    setLibraryLoading(false);
+    setLibraryMoreLoading(false);
+    setLibraryMoreError(false);
     setLibraryTags(library.tags ?? []);
-    setLibraryPage(1);
     setLibraryTag("");
     setLibraryTagInput("");
     setLibraryMedia("");
@@ -781,20 +872,12 @@ export default function App() {
   useEffect(() => {
     const handle = window.setTimeout(() => {
       const next = libraryTagInput.trim();
-      setLibraryTag((current) => {
-        if (current === next) return current;
-        setLibraryPage(1);
-        return next;
-      });
+      setLibraryTag(next);
     }, 250);
     return () => window.clearTimeout(handle);
   }, [libraryTagInput]);
 
-  const libraryPageCount = Math.max(1, Math.ceil(libraryTotal / historyPageSize) || 1);
-  if (libraryPage > libraryPageCount) setLibraryPage(libraryPageCount);
-
   function onStudioSettings(next: StudioSettings) {
-    if (next.historyPageSize !== historyPageSize) setLibraryPage(1);
     setSettings(next);
   }
 
@@ -1217,33 +1300,13 @@ export default function App() {
 
   useEffect(() => {
     if (!user || !libraryOpen) return;
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), LIBRARY_LOAD_TIMEOUT_MS);
-    let cancelled = false;
-    setLibraryLoading(true);
-    setLibraryError(null);
-    void refreshLibrary(controller.signal)
-      .then(() => {
-        if (!cancelled) setLibraryError(null);
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        const message = controller.signal.aborted
-          ? "Library took too long to load."
-          : err instanceof Error
-            ? err.message
-            : "Failed to load library";
-        setLibraryError(message);
-        setError(message);
-      })
-      .finally(() => {
-        window.clearTimeout(timer);
-        if (!cancelled) setLibraryLoading(false);
-      });
+    // Opening the Library, or a new tag, media type, or page size, reads page 1 again.
+    void refreshLibrary();
     return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-      controller.abort();
+      libraryRequest.current?.abort();
+      libraryRequest.current = null;
+      setLibraryLoading(false);
+      setLibraryMoreLoading(false);
     };
   }, [user, libraryOpen, refreshLibrary]);
 
@@ -1533,6 +1596,19 @@ export default function App() {
         .slice(0, SESSION_RUNS_CAP),
     [scopedGenerations],
   );
+  /** This tab's runs and where each one stands; a new run or a finished one changes the Library's page 1. */
+  const startedRunsKey = generations
+    .filter((item) => startedHere.current.has(item.id))
+    .map((item) => `${item.id}:${item.status}`)
+    .join(",");
+  const startedRunsSeen = useRef(startedRunsKey);
+  useEffect(() => {
+    const seen = new Set(startedRunsSeen.current.split(","));
+    startedRunsSeen.current = startedRunsKey;
+    // A removed run is handled by the delete itself, which reads page 1 once the server agrees.
+    const changed = startedRunsKey !== "" && startedRunsKey.split(",").some((entry) => !seen.has(entry));
+    if (changed && user && libraryOpen) void refreshLibrary();
+  }, [startedRunsKey, user, libraryOpen, refreshLibrary]);
   const selectedIdRef = useRef(selectedId);
   selectedIdRef.current = selectedId;
 
@@ -4783,13 +4859,11 @@ export default function App() {
         allTags={libraryTags}
         onTagInput={setLibraryTagInput}
         media={libraryMedia}
-        onMedia={(value) => {
-          setLibraryMedia(value);
-          setLibraryPage(1);
-        }}
-        page={libraryPage}
-        pageCount={libraryPageCount}
-        onPage={setLibraryPage}
+        onMedia={setLibraryMedia}
+        hasMore={libraryHasMore(libraryFeed, historyPageSize)}
+        loadingMore={libraryMoreLoading}
+        loadMoreFailed={libraryMoreError}
+        onLoadMore={() => void loadMoreLibrary()}
         downloadingAll={downloadingAll}
         onSelect={setPeekId}
         onClose={closeLibrary}

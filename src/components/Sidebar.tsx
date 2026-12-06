@@ -146,6 +146,18 @@ function phoneLayout(): boolean {
 }
 
 /**
+ * The box the Library grid scrolls in, so the load-ahead margin is measured against it.
+ * Null (the screen) when no box is scrolling yet, as on a short list or a phone that scrolls the page.
+ */
+function scrollParent(node: Element): Element | null {
+  for (let el = node.parentElement; el; el = el.parentElement) {
+    const overflow = window.getComputedStyle(el).overflowY;
+    if ((overflow === "auto" || overflow === "scroll") && el.scrollHeight > el.clientHeight) return el;
+  }
+  return null;
+}
+
+/**
  * The small image blurred behind the stage (#115): the thumbnail, or a video's still.
  * Never the full file, so opening a set does not download it twice.
  */
@@ -281,9 +293,10 @@ export function Sidebar({
   onTagInput,
   media = "",
   onMedia,
-  page,
-  pageCount,
-  onPage,
+  hasMore = false,
+  loadingMore = false,
+  loadMoreFailed = false,
+  onLoadMore,
   onSelect,
   onClose,
   onDownloadAll,
@@ -369,9 +382,11 @@ export function Sidebar({
   onTagInput: (value: string) => void;
   media?: LibraryMediaFilter;
   onMedia?: (value: LibraryMediaFilter) => void;
-  page: number;
-  pageCount: number;
-  onPage: (page: number) => void;
+  /** More Library pages wait on the server; the grid asks for the next as its end comes near (#116). */
+  hasMore?: boolean;
+  loadingMore?: boolean;
+  loadMoreFailed?: boolean;
+  onLoadMore?: () => void;
   onSelect: (id: string | null) => void;
   onClose?: () => void;
   onDownloadAll?: () => void;
@@ -460,9 +475,7 @@ export function Sidebar({
   builderShown?: boolean;
   onBuilderToggle?: () => void;
 }) {
-  const pagingKey = `${page}\0${appliedTag}\0${media}`;
-  const [pageDraft, setPageDraft] = useState(String(page));
-  const pageCommitSkip = useRef(false);
+  const pagingKey = `${appliedTag}\0${media}`;
   const galleriesPage = pane === "galleries";
   /** Create gallery picks from past work, so the Galleries page shows that grid while it is open (#117). */
   const galleriesOpen = galleriesPage && !createGalleryOpen;
@@ -498,9 +511,26 @@ export function Sidebar({
       ? expandForPage
       : CLOSED_EXPAND;
 
+  const moreRef = useRef<HTMLDivElement>(null);
+  const loadMoreRef = useRef(onLoadMore);
   useEffect(() => {
-    setPageDraft(String(page));
-  }, [page]);
+    loadMoreRef.current = onLoadMore;
+  }, [onLoadMore]);
+  const canLoadMore = hasMore && !loading && !loadingMore && !loadMoreFailed && !galleriesOpen;
+
+  // The next page loads once the end of the grid is within about a screen of view (#116).
+  useEffect(() => {
+    const node = moreRef.current;
+    if (!canLoadMore || !node || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) loadMoreRef.current?.();
+      },
+      { root: scrollParent(node), rootMargin: "0px 0px 100% 0px" },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [canLoadMore, generations.length]);
 
   useEffect(() => {
     if (!expandVisible.expandedId) return;
@@ -515,16 +545,16 @@ export function Sidebar({
     historyRef.current?.scrollTo({ top: 0 });
   }, [pagingKey]);
 
-  const pageIds = useMemo(() => generations.map((item) => item.id), [generations]);
+  const loadedIds = useMemo(() => generations.map((item) => item.id), [generations]);
   /** Ticks for items still listed. A deleted item drops out without waiting for its tick to clear. */
-  const livePicked = useMemo(() => prunePicked(picked, pageIds), [picked, pageIds]);
+  const livePicked = useMemo(() => prunePicked(picked, loadedIds), [picked, loadedIds]);
   const pickedItems = useMemo(
     () => generations.filter((item) => livePicked.includes(item.id)),
     [generations, livePicked],
   );
   const pickedReady = useMemo(() => completedMedia(pickedItems), [pickedItems]);
   const pickedDrafts = useMemo(() => historyItemsForGallery(pickedItems), [pickedItems]);
-  const pageSelected = pageIds.length > 0 && pageIds.every((id) => livePicked.includes(id));
+  const loadedSelected = loadedIds.length > 0 && loadedIds.every((id) => livePicked.includes(id));
   const openGroupIds = useMemo(
     () => batches.find((batch) => batch.id === expandVisible.expandedId)?.items.map((item) => item.id) ?? [],
     [batches, expandVisible.expandedId],
@@ -534,7 +564,7 @@ export function Sidebar({
 
   function toggleIds(ids: string[]) {
     setBulkNote(null);
-    setPicked((current) => togglePicked(prunePicked(current, pageIds), ids));
+    setPicked((current) => togglePicked(prunePicked(current, loadedIds), ids));
   }
 
   function clearPicked() {
@@ -545,14 +575,14 @@ export function Sidebar({
   function pickGroup(ids: string[], on: boolean) {
     setBulkNote(null);
     setPicked((current) => {
-      const rest = prunePicked(current, pageIds).filter((id) => !ids.includes(id));
+      const rest = prunePicked(current, loadedIds).filter((id) => !ids.includes(id));
       return on ? [...rest, ...ids] : rest;
     });
   }
 
-  function togglePage() {
+  function toggleLoaded() {
     setBulkNote(null);
-    setPicked(pageSelected ? [] : pageIds);
+    setPicked(loadedSelected ? [] : loadedIds);
   }
 
   async function downloadPicked() {
@@ -1098,8 +1128,8 @@ export function Sidebar({
             >
               {downloadingAll ? (
                 <Loader size="sm" label="Downloading…" />
-              ) : pageCount > 1 ? (
-                "Download page"
+              ) : hasMore ? (
+                "Download loaded"
               ) : (
                 "Download all"
               )}
@@ -1228,9 +1258,9 @@ export function Sidebar({
               {filter.label}
             </button>
           ))}
-          {pageIds.length > 0 ? (
-            <button type="button" className="ghost-btn" onClick={togglePage}>
-              {pageSelected ? "Clear" : "Select page"}
+          {loadedIds.length > 0 ? (
+            <button type="button" className="ghost-btn" onClick={toggleLoaded}>
+              {loadedSelected ? "Clear" : "Select loaded"}
             </button>
           ) : null}
           {onClearFailed && unfinishedCount > 0 ? (
@@ -1368,64 +1398,23 @@ export function Sidebar({
               </section>
             ))
           )}
+          {batches.length > 0 ? (
+            <div className="history-more" ref={moreRef}>
+              {loadMoreFailed ? (
+                <p className="history-more-note" role="alert">
+                  Couldn’t load more.{" "}
+                  <button type="button" className="ghost-btn" onClick={onLoadMore}>
+                    Retry
+                  </button>
+                </p>
+              ) : loadingMore ? (
+                <Loader size="md" label="Loading more…" />
+              ) : !hasMore ? (
+                <p className="history-more-note">That’s everything</p>
+              ) : null}
+            </div>
+          ) : null}
       </div>
-      {pageCount > 1 ? (
-        <nav className="history-pager" aria-label="Library pages">
-          <button
-            type="button"
-            className="ghost-btn"
-            disabled={page <= 1}
-            onClick={() => onPage(page - 1)}
-          >
-            Previous
-          </button>
-          <label className="history-page-jump">
-            <input
-              className="history-page-input"
-              type="text"
-              inputMode="numeric"
-              aria-label={`Page ${page} of ${pageCount}`}
-              value={pageDraft}
-              onChange={(event) => setPageDraft(event.target.value.replace(/[^\d]/g, ""))}
-              onBlur={() => {
-                if (pageCommitSkip.current) {
-                  pageCommitSkip.current = false;
-                  setPageDraft(String(page));
-                  return;
-                }
-                const next = Number(pageDraft);
-                if (!pageDraft || !Number.isFinite(next)) {
-                  setPageDraft(String(page));
-                  return;
-                }
-                const clamped = Math.min(pageCount, Math.max(1, Math.round(next)));
-                setPageDraft(String(clamped));
-                if (clamped !== page) onPage(clamped);
-              }}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") {
-                  event.preventDefault();
-                  event.currentTarget.blur();
-                }
-                if (event.key === "Escape") {
-                  pageCommitSkip.current = true;
-                  setPageDraft(String(page));
-                  event.currentTarget.blur();
-                }
-              }}
-            />
-            <span>of {pageCount}</span>
-          </label>
-          <button
-            type="button"
-            className="ghost-btn"
-            disabled={page >= pageCount}
-            onClick={() => onPage(page + 1)}
-          >
-            Next
-          </button>
-        </nav>
-      ) : null}
       </div>
       {detail}
       </div>
