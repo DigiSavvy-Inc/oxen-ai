@@ -3398,6 +3398,29 @@ button.history-expand-preview {
   overflow: auto;
   padding: 28px;
   background: color-mix(in srgb, var(--neutral-2) 94%, transparent);
+  isolation: isolate;
+}
+
+/* With a thumb, the backdrop is solid so the page behind never shows through the blur. */
+.fullsize-backdrop:has(> .fullsize-wash) {
+  background: var(--neutral-2);
+}
+
+/* Blurred, dimmed copy of the thumb behind the fitted media; never takes clicks. Scoped to the
+   backdrop so it beats the backdrop's own img rules (contain, max-width). */
+.fullsize-backdrop img.fullsize-wash {
+  position: fixed;
+  inset: -60px;
+  z-index: -1;
+  width: calc(100% + 120px);
+  height: calc(100% + 120px);
+  max-width: none;
+  max-height: none;
+  object-fit: cover;
+  filter: blur(56px) saturate(1.15) brightness(0.92);
+  transform: scale(1.1);
+  pointer-events: none;
+  user-select: none;
 }
 
 .fullsize-backdrop.is-swipeable {

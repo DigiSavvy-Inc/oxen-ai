@@ -295,6 +295,8 @@ export function FullSizeMedia({
       onClickCapture={onClickCapture}
       onClick={onClose}
     >
+      {/* The small thumb, blurred, fills the space around the fitted media instead of a plain backdrop. */}
+      {poster ? <img className="fullsize-wash" src={poster} alt="" aria-hidden draggable={false} /> : null}
       <button type="button" className="icon-btn fullsize-close" aria-label="Close" onClick={onClose}>
         ×
       </button>
