@@ -160,13 +160,54 @@ describe("the Library page", () => {
     expect(html).toMatch(/Attached 2 ·[\s\S]*<button[^>]*class="library-back"[^>]*>Back to Create<\/button>/);
   });
 
-  it("keeps Galleries as the slide-over, without the page's detail panel", () => {
+  it("is the Galleries page too, titled Galleries, without past work's detail panel (#117)", () => {
     const html = renderToStaticMarkup(
-      createElement(Sidebar, { ...base, pane: "galleries", detail: createElement("div", null, "DETAIL") }),
+      createElement(Sidebar, {
+        ...base,
+        pane: "galleries",
+        attachedCount: 1,
+        onBackToCreate: () => undefined,
+        detail: createElement("div", null, "DETAIL"),
+      }),
     );
-    expect(html).toContain('class="sidebar"');
-    expect(html).not.toContain("is-page");
+    expect(html).toContain('class="sidebar is-page"');
+    expect(html).toContain("<h1>Galleries</h1>");
+    expect(html).toMatch(/Attached 1 ·[\s\S]*>Back to Create<\/button>/);
     expect(html).not.toContain("DETAIL");
+  });
+
+  it("offers the Builder toggle in the page header, pressed only while the builder shows", () => {
+    const off = renderToStaticMarkup(createElement(Sidebar, { ...base, onBuilderToggle: () => undefined }));
+    expect(off).toMatch(/<button type="button" class="ghost-btn page-builder-toggle" aria-pressed="false">Builder<\/button>/);
+    const on = renderToStaticMarkup(
+      createElement(Sidebar, { ...base, pane: "galleries", builderShown: true, onBuilderToggle: () => undefined }),
+    );
+    expect(on).toMatch(/<button[^>]*aria-pressed="true"[^>]*>Builder<\/button>/);
+    // Without a handler there is no page to sit beside, so no toggle.
+    expect(renderToStaticMarkup(createElement(Sidebar, base))).not.toContain(">Builder<");
+  });
+
+  it("keeps Create gallery on the Galleries page, showing past work to pick from (#117)", () => {
+    const html = renderToStaticMarkup(createElement(Sidebar, { ...base, pane: "galleries", createGalleryOpen: true }));
+    expect(html).toContain("<h1>Galleries</h1>");
+    expect(html).toMatch(/<button[^>]*aria-pressed="true"[^>]*>Galleries<\/button>/);
+    expect(html).toContain('placeholder="Filter by tag"');
+    const sidebar = readFileSync(new URL("../src/components/Sidebar.tsx", import.meta.url), "utf8");
+    const create = sidebar.slice(sidebar.indexOf('aria-controls="create-gallery"'), sidebar.indexOf("Create gallery\n"));
+    expect(create).not.toContain('onPaneChange("history")');
+  });
+
+  it("opens Projects and Slots over a page with the builder hidden, from the rail's edge (#117)", () => {
+    const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
+    const panes = app.slice(app.indexOf("function panelOverPage()"), app.indexOf("const favoriteIds"));
+    expect(panes).toContain("libraryOpen && !pageBuilder");
+    // Both keep the page under them, so its rail-edge offset still applies.
+    expect(panes.match(/if \(!panelOverPage\(\)\) \{\s*setLibraryOpen\(false\);/g)).toHaveLength(2);
+    // The panel is current on the rail while it sits over the page.
+    const view = app.slice(app.indexOf("const studioView: StudioView"), app.indexOf('"create";'));
+    expect(view.indexOf('"projects"')).toBeLessThan(view.indexOf('"library"'));
+    const css = readFileSync(new URL("../src/index.css", import.meta.url), "utf8");
+    expect(css).toMatch(/\.app-shell\.library-page \.project-slide\.is-open\s*\{\s*z-index:\s*48/);
   });
 
   it("selects a clicked tile in the detail panel rather than only expanding it", () => {
@@ -203,11 +244,13 @@ describe("the Library page", () => {
     const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
     expect(app).toContain("Pick something to see its details.");
     expect(app).toContain("onBackToCreate={closeLibrary}");
-    // Only the Galleries slide-over keeps its scrim.
-    expect(app).toMatch(/\{galleryPanelOpen \? \(\s*<button\s+type="button"\s+className="slide-backdrop"/);
+    // Neither page has a scrim (#117).
+    expect(app).not.toMatch(/className="slide-backdrop"\s+aria-label="Close library"/);
     const css = readFileSync(new URL("../src/index.css", import.meta.url), "utf8");
     expect(css).toMatch(/\.sidebar\.is-page \.history-grid\s*\{[^}]*repeat\(auto-fill, minmax\(180px, 1fr\)\)/);
-    expect(css).toMatch(/\.app-shell\.library-page \.main\s*\{\s*visibility:\s*hidden/);
+    // The builder hides unless the Builder toggle is on; then the page starts at the builder's edge.
+    expect(css).toMatch(/\.app-shell\.library-page:not\(\.builder-shown\) \.main\s*\{\s*visibility:\s*hidden/);
+    expect(css).toMatch(/\.app-shell\.library-page\.builder-shown\.library-open \.sidebar\.is-page\s*\{\s*left:\s*var\(--panel-left\)/);
   });
 });
 

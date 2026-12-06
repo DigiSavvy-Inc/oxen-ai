@@ -116,7 +116,7 @@ test("a collection opens from the list, a gallery opened in it leads back, and �
   await gallery.getByRole("button", { name: "Back to Maya74" }).click();
   await expect(view.getByRole("textbox", { name: "Collection name" })).toHaveValue("Maya74");
 
-  // ⌘⇧G closes the panel and reopens it on what was open last: the collection.
+  // ⌘⇧G closes the Galleries page and reopens it on what was open last: the collection.
   await page.keyboard.press("ControlOrMeta+Shift+KeyG");
   await expect(view).toBeHidden();
   await page.keyboard.press("ControlOrMeta+Shift+KeyG");

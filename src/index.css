@@ -9785,9 +9785,17 @@ select.attach-role {
   text-decoration: underline;
 }
 
-.library-back:focus-visible {
+.library-back:focus-visible,
+.page-builder-toggle:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+
+/* The Builder toggle is desktop only; a phone has no builder beside the page. */
+@media (max-width: 860px) {
+  .page-builder-toggle {
+    display: none;
+  }
 }
 
 .library-page-body,
@@ -9852,9 +9860,51 @@ select.attach-role {
     transition: none;
   }
 
-  /* The builder is hidden while the page is open. */
-  .app-shell.library-page .main {
+  /* The builder is hidden while the page is open, unless the page's Builder toggle is on. */
+  .app-shell.library-page:not(.builder-shown) .main {
     visibility: hidden;
+  }
+
+  /* With the builder hidden, a panel opened over the page starts at the rail's edge. */
+  .app-shell.library-page:not(.builder-shown) {
+    --panel-left: calc(var(--app-gutter) + var(--rail-width));
+    --slide-width: min(100vw, calc(var(--panel-left) + var(--panel-width)));
+    --slide-panel: calc(var(--slide-width) - var(--panel-left));
+  }
+
+  /* Projects and Slots opened from the page sit over it, with their scrim, and close back to it. */
+  .app-shell.library-page .slide-backdrop {
+    z-index: 47;
+  }
+
+  .app-shell.library-page .project-slide.is-open {
+    z-index: 48;
+  }
+
+  /* #117: Builder on. The builder sits right of the rail at its normal width and the page narrows
+     to start at its edge, so nothing covers the prompt. The result side stays hidden under it. */
+  .app-shell.library-page.builder-shown.library-open .sidebar.is-page {
+    left: var(--panel-left);
+  }
+
+  .app-shell.library-page.builder-shown .main-column > .workspace,
+  .app-shell.library-page.builder-shown .main-column > .share-banner {
+    visibility: hidden;
+  }
+
+  .app-shell.library-page.builder-shown.builder-slide .main-column > .composer {
+    animation: panel-in-left var(--motion-large-duration) var(--motion-large-easing);
+  }
+
+  /* The builder shows the attached files itself. */
+  .app-shell.builder-shown .library-attached {
+    display: none;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .app-shell.library-page.builder-shown.builder-slide .main-column > .composer {
+      animation: none;
+    }
   }
 
   .sidebar.is-page .sidebar-header {
