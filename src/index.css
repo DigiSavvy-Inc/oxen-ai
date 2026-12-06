@@ -9942,7 +9942,7 @@ select.attach-role {
 
   /* The strip: one height, each width from its output's shape. */
   .sidebar.is-page .history-expand-versions {
-    justify-content: center;
+    justify-content: safe center;
     overflow-x: auto;
   }
 
