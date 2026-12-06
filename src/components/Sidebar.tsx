@@ -715,7 +715,8 @@ export function Sidebar({
     onSelect(openId);
   }
 
-  function batchTile(batch: GenerationBatch) {
+  /** `dayLabel` marks the first tile of a day; the grid itself never breaks between days. */
+  function batchTile(batch: GenerationBatch, dayLabel?: string) {
     const cover = coverGeneration(batch.items);
     const openId = cover?.id ?? batch.items[0]?.id ?? batch.id;
     const mediaType = batch.items.some((item) => item.mediaType === "video")
@@ -798,6 +799,7 @@ export function Sidebar({
             </span>
           ) : null}
           {multi ? <span className="history-count">{batch.items.length}</span> : null}
+          {dayLabel ? <h2 className="history-tile-day">{dayLabel}</h2> : null}
           {onDelete ? (
             <DeleteMenu
               className="media-delete"
@@ -1383,20 +1385,18 @@ export function Sidebar({
               </div>
             </div>
           ) : (
-            days.map((day) => (
-              <section key={day.key} className="history-day">
-                <h2 className="history-day-head">{day.label}</h2>
-                {/* Dense flow: an opened set spans the row under its tile, whatever the column count. */}
-                <div className="history-grid">
-                  {day.batches.map((batch) => (
-                    <Fragment key={batch.id}>
-                      {batchTile(batch)}
-                      {batch.id === expandVisible.expandedId ? rowDetail(batch) : null}
-                    </Fragment>
-                  ))}
-                </div>
-              </section>
-            ))
+            // One continuous grid so every row is full; the first tile of each day carries its date.
+            // Dense flow: an opened set spans the row under its tile, whatever the column count.
+            <div className="history-grid history-days">
+              {days.flatMap((day) =>
+                day.batches.map((batch, index) => (
+                  <Fragment key={batch.id}>
+                    {batchTile(batch, index === 0 ? day.label : undefined)}
+                    {batch.id === expandVisible.expandedId ? rowDetail(batch) : null}
+                  </Fragment>
+                )),
+              )}
+            </div>
           )}
           {batches.length > 0 ? (
             <div className="history-more" ref={moreRef}>

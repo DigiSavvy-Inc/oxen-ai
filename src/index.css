@@ -9912,18 +9912,23 @@ select.attach-role {
   min-height: 0;
 }
 
-.history-day + .history-day {
-  margin-top: var(--space-m);
-}
-
-.history-day-head {
-  margin: 0 0 var(--space-xs);
+/* The date sits on the first tile of each day, so days never leave a half-empty row. */
+.history-tile-square > .history-tile-day {
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
+  z-index: 2;
+  margin: 0;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--neutral-10) 82%, transparent);
+  color: var(--neutral-1);
   font-size: var(--size-xxs);
   line-height: var(--line-xxs);
   font-weight: var(--weight-ui-heavy);
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: var(--text-muted);
+  pointer-events: none;
 }
 
 /* An opened set spans the row under its tile; dense flow refills that tile's row. */

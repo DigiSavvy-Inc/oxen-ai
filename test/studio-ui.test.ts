@@ -1004,9 +1004,9 @@ describe("in-gallery version expand", () => {
     expect(sidebar).toContain(
       'className={`history-tile${selected ? " active" : ""}${expanded ? " is-open" : ""}${inGallery ? " is-gallery" : ""}${batchPicked ? " is-picked" : ""}`}',
     );
-    // Grouped by day (#111). An opened set follows its own tile; the dense grid puts it on the
-    // row under that tile at any column count, so tiles are no longer chunked into rows of three.
-    expect(sidebar).toContain("{batchTile(batch)}\n                      {batch.id === expandVisible.expandedId ? rowDetail(batch) : null}");
+    // One grid across days; the day's first tile carries the date. An opened set follows its own
+    // tile; the dense grid puts it on the row under that tile at any column count.
+    expect(sidebar).toContain("{batchTile(batch, index === 0 ? day.label : undefined)}\n                    {batch.id === expandVisible.expandedId ? rowDetail(batch) : null}");
     expect(sidebar).not.toContain("chunkBatches");
     expect(sidebar).not.toContain("expandVisible.expandedId ? null");
     expect(sidebar).not.toContain("history-expand-anchor");

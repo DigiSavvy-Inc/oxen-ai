@@ -142,7 +142,9 @@ describe("the Library page", () => {
     expect(html).toContain("<h1>Library</h1>");
     expect(html).toContain('placeholder="Filter by tag"');
     expect(html).toContain('aria-label="Media type"');
-    expect(html).toMatch(/<h2 class="history-day-head">Today<\/h2>/);
+    // One grid, no row breaks: the day's first tile carries the date.
+    expect(html).toMatch(/<h2 class="history-tile-day">Today<\/h2>/);
+    expect(html).not.toContain("history-day-head");
     expect(html).toContain("DETAIL");
     // No Project or Model filters: those need worker changes.
     expect(html).not.toMatch(/aria-label="(Project|Model)"/);
