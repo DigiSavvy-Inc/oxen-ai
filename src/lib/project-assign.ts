@@ -20,18 +20,53 @@ function runKey(item: RunItem): string {
 }
 
 /**
- * "Assigns the whole run: 4 outputs" when the picked items leave part of a run out, judged from
- * the outputs already loaded. Null when the picks are whole runs.
+ * "Assigns the whole run: 4 outputs" when the picked items leave part of a run out. `runOutputs` is
+ * the server's count of every output in those runs; until it arrives the outputs already loaded
+ * stand in, which can be short when a run is only partly loaded. Null when the picks are whole runs.
  */
-export function wholeRunNote(picked: readonly RunItem[], loaded: readonly RunItem[]): string | null {
+export function wholeRunNote(
+  picked: readonly RunItem[],
+  loaded: readonly RunItem[],
+  runOutputs: number | null = null,
+): string | null {
   const runs = new Set(picked.map(runKey));
   const pickedIds = new Set(picked.map((item) => item.id));
   const inRuns = new Set(loaded.filter((item) => runs.has(runKey(item))).map((item) => item.id));
   for (const id of pickedIds) inRuns.add(id);
-  if (inRuns.size <= pickedIds.size) return null;
-  return runs.size === 1
-    ? `Assigns the whole run: ${outputs(inRuns.size)}`
-    : `Assigns the whole runs: ${outputs(inRuns.size)}`;
+  const total = runOutputs ?? inRuns.size;
+  if (total <= pickedIds.size) return null;
+  return runs.size === 1 ? `Assigns the whole run: ${outputs(total)}` : `Assigns the whole runs: ${outputs(total)}`;
+}
+
+/**
+ * Splits ids into requests of at most `size`, keeping every run's ids in one request. A run split
+ * across requests would be counted by each of them.
+ */
+export function chunkByRun(items: readonly Pick<RunItem, "id" | "batchId">[], size: number): string[][] {
+  const runs = new Map<string, string[]>();
+  for (const item of items) {
+    const key = runKey(item);
+    const ids = runs.get(key);
+    if (ids) ids.push(item.id);
+    else runs.set(key, [item.id]);
+  }
+  const chunks: string[][] = [];
+  let current: string[] = [];
+  for (const ids of runs.values()) {
+    if (current.length > 0 && current.length + ids.length > size) {
+      chunks.push(current);
+      current = [];
+    }
+    for (const id of ids) {
+      if (current.length === size) {
+        chunks.push(current);
+        current = [];
+      }
+      current.push(id);
+    }
+  }
+  if (current.length > 0) chunks.push(current);
+  return chunks;
 }
 
 /** The project every picked item is already in, or null when they differ or have none. */
@@ -51,6 +86,7 @@ export function mergeAssignResults(results: readonly AssignProjectResult[]): Ass
   return {
     projectId: results[0]?.projectId ?? null,
     assigned: results.reduce((sum, result) => sum + result.assigned, 0),
+    outputs: results.reduce((sum, result) => sum + result.outputs, 0),
     batches: [...new Set(results.flatMap((result) => result.batches))],
     skipped: results.flatMap((result) => result.skipped),
   };
@@ -65,8 +101,14 @@ export function assignNoticeText(result: AssignProjectResult, projectName: strin
         ? `${outputs(result.assigned)} added to ${projectName ?? "the project"}.`
         : `${outputs(result.assigned)} removed from their project.`,
     );
+  } else if (result.outputs > 0) {
+    parts.push(result.projectId ? `Already in ${projectName ?? "that project"}.` : "Not in a project.");
   } else {
     parts.push("Nothing moved.");
+  }
+  const already = result.outputs - result.assigned;
+  if (result.assigned > 0 && already > 0) {
+    parts.push(result.projectId ? `${already} already there.` : `${already} already out of every project.`);
   }
   const notYours = result.skipped.filter((skip) => skip.reason === "not-found").length;
   const otherProfile = result.skipped.filter((skip) => skip.reason === "other-profile").length;

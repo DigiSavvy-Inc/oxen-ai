@@ -153,7 +153,7 @@ describe("POST /api/generations/project", () => {
 
     const res = await assign(env, { ids: ["run-2"], projectId: "proj-a" });
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ projectId: "proj-a", assigned: 4, batches: ["run"], skipped: [] });
+    expect(await res.json()).toEqual({ projectId: "proj-a", assigned: 4, outputs: 4, batches: ["run"], skipped: [] });
     for (let index = 0; index < 4; index += 1) expect(projectOf(raw, `run-${index}`)).toBe("proj-a");
     expect(projectOf(raw, "alone-0")).toBeNull();
     // Counted once, not once per output.
@@ -167,7 +167,7 @@ describe("POST /api/generations/project", () => {
     expect(await spendUsd(db, "proj-a")).toBe(0.75);
 
     const res = await assign(env, { ids: ["run-0"], projectId: "proj-b" });
-    expect(await res.json()).toMatchObject({ assigned: 2, batches: ["run"] });
+    expect(await res.json()).toMatchObject({ assigned: 2, outputs: 2, batches: ["run"] });
     expect(await spendUsd(db, "proj-a")).toBe(0.25);
     expect(await spendUsd(db, "proj-b")).toBe(0.5);
   });
@@ -177,7 +177,7 @@ describe("POST /api/generations/project", () => {
     insertRun(raw, { batch: "run", size: 2, cost: 0.5, project: "proj-a" });
 
     const res = await assign(env, { ids: ["run-1"], projectId: null });
-    expect(await res.json()).toEqual({ projectId: null, assigned: 2, batches: ["run"], skipped: [] });
+    expect(await res.json()).toEqual({ projectId: null, assigned: 2, outputs: 2, batches: ["run"], skipped: [] });
     expect(projectOf(raw, "run-0")).toBeNull();
     expect(projectOf(raw, "run-1")).toBeNull();
     expect(raw.prepare(`SELECT COUNT(*) AS n FROM generations`).get()).toEqual({ n: 2 });
@@ -195,6 +195,7 @@ describe("POST /api/generations/project", () => {
     expect(await res.json()).toEqual({
       projectId: "proj-a",
       assigned: 1,
+      outputs: 1,
       batches: ["mine"],
       skipped: [
         { id: "theirs-0", reason: "not-found" },
@@ -213,6 +214,36 @@ describe("POST /api/generations/project", () => {
       expect((await assign(env, { ids: ["run-0"], projectId })).status).toBe(404);
     }
     expect(projectOf(raw, "run-0")).toBe("proj-a");
+  });
+
+  it("counts only rows that moved when some are already in the target", async () => {
+    const { raw, env } = openDb();
+    insertRun(raw, { batch: "there", size: 3, cost: 0.3, project: "proj-a" });
+    insertRun(raw, { batch: "new", size: 1, cost: 0.1 });
+
+    const res = await assign(env, { ids: ["there-0", "new-0"], projectId: "proj-a" });
+    expect(await res.json()).toMatchObject({ assigned: 1, outputs: 4 });
+    // Assigning again moves nothing, so the notice cannot claim it did.
+    expect(await (await assign(env, { ids: ["there-0"], projectId: "proj-a" })).json()).toMatchObject({
+      assigned: 0,
+      outputs: 3,
+    });
+  });
+
+  it("does not count a run twice when its ids arrive in two requests", async () => {
+    const { raw, env } = openDb();
+    insertRun(raw, { batch: "run", size: 4, cost: 0.4 });
+    const first = (await (await assign(env, { ids: ["run-0"], projectId: "proj-a" })).json()) as { assigned: number };
+    const second = (await (await assign(env, { ids: ["run-3"], projectId: "proj-a" })).json()) as { assigned: number };
+    expect(first.assigned + second.assigned).toBe(4);
+  });
+
+  it("a dry run reports the whole run's size and changes nothing", async () => {
+    const { raw, env } = openDb();
+    insertRun(raw, { batch: "run", size: 4, cost: 0.4, project: "proj-a" });
+    const res = await assign(env, { ids: ["run-1"], projectId: "proj-b", dryRun: true });
+    expect(await res.json()).toEqual({ projectId: "proj-b", assigned: 4, outputs: 4, batches: ["run"], skipped: [] });
+    for (let index = 0; index < 4; index += 1) expect(projectOf(raw, `run-${index}`)).toBe("proj-a");
   });
 
   it("leaves the project's own settings alone", async () => {

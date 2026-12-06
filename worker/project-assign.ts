@@ -8,9 +8,14 @@ export type AssignSkipReason = "not-found" | "other-profile";
 
 export type AssignProjectResult = {
   projectId: string | null;
-  /** Generation rows now in the project (or out of every project), batch-mates included. */
+  /**
+   * Generation rows whose project changed, batch-mates included. Rows already in the target are
+   * not counted. On a dry run, the rows that would change.
+   */
   assigned: number;
-  /** The runs that moved: each row's `batch_id`, or its id when it has none. */
+  /** Every row in the runs the ids belong to, whether or not it moved. */
+  outputs: number;
+  /** The runs the ids belong to: each row's `batch_id`, or its id when it has none. */
   batches: string[];
   skipped: { id: string; reason: AssignSkipReason }[];
 };

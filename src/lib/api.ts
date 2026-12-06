@@ -781,12 +781,15 @@ export const api = {
         oxenFailed?: number;
       }>(r),
     ),
-  /** Moves whole runs into a project, or out of one with null (#104). Up to 200 ids. */
-  assignProject: (ids: string[], projectId: string | null) =>
+  /**
+   * Moves whole runs into a project, or out of one with null (#104). Up to 200 ids. A dry run
+   * changes nothing and reports how many outputs the runs hold.
+   */
+  assignProject: (ids: string[], projectId: string | null, options?: { dryRun?: boolean }) =>
     fetch("/api/generations/project", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ids, projectId }),
+      body: JSON.stringify({ ids, projectId, ...(options?.dryRun ? { dryRun: true } : {}) }),
     }).then((r) => parseJson<AssignProjectResult>(r)),
   cancelGeneration: (id: string, options?: { fromOxen?: boolean }) => {
     const params = new URLSearchParams();

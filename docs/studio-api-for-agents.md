@@ -116,7 +116,7 @@ On `succeeded`, `generation.resultUrl` is the media URL (a signed Studio URL onc
 
 A run moves whole: any output brings every row with the same `batchId`, because spend counts a batch once. Assigning media that is already in another project moves it there. The project must be yours and on the profile the request works in, or the answer is `404`. Nothing about the project itself changes (defaults, pinned files, galleries, Cast).
 
-It answers `{ "projectId", "assigned", "batches", "skipped" }`. `assigned` counts the rows that moved, batch-mates included, `batches` lists the runs, and `skipped` lists `{ "id", "reason" }` for ids that are not yours or no longer exist (`not-found`) or sit on another profile (`other-profile`). Skips never fail the request.
+It answers `{ "projectId", "assigned", "outputs", "batches", "skipped" }`. `assigned` counts the rows whose project changed, batch-mates included; rows already in the target are not counted. `outputs` counts every row in those runs. Add `"dryRun": true` to change nothing and get the same counts, which tells you how many outputs a pick would bring. `batches` lists the runs, and `skipped` lists `{ "id", "reason" }` for ids that are not yours or no longer exist (`not-found`) or sit on another profile (`other-profile`). Skips never fail the request.
 
 ### 7. Delete
 

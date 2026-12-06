@@ -50,6 +50,7 @@ export function HistoryGroupBar({
   onDelete,
   projects,
   onAssignProject,
+  onCountRuns,
 }: {
   items: Generation[];
   shown: Generation;
@@ -69,6 +70,7 @@ export function HistoryGroupBar({
   /** The active profile's projects, for Add to project (#104). */
   projects?: ProjectSummary[];
   onAssignProject?: (ids: string[], projectId: string | null) => Promise<string>;
+  onCountRuns?: (ids: string[]) => Promise<number | null>;
 }) {
   const [note, setNote] = useState<{ text: string; key: string } | null>(null);
   const [downloading, setDownloading] = useState(false);
@@ -191,6 +193,7 @@ export function HistoryGroupBar({
             loaded={items}
             projects={projects}
             onAssign={onAssignProject}
+            onCountRuns={onCountRuns}
             label={addToProjectLabel(targets.ids.length, targets.fromSelection)}
           />
         ) : null}

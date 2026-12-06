@@ -40,7 +40,8 @@ function chunked<T>(items: readonly T[], size: number): T[][] {
 
 /**
  * Sets `project_id` on every row of the batches the ids belong to. Ids that are not this user's,
- * or that sit on another profile, are skipped and reported; they never fail the request.
+ * or that sit on another profile, are skipped and reported; they never fail the request. A dry run
+ * changes nothing and reports the run sizes, so the UI can say how many outputs a pick brings.
  */
 export async function assignGenerationsToProject(
   db: D1Database,
@@ -48,6 +49,7 @@ export async function assignGenerationsToProject(
   profileId: string | null,
   ids: readonly string[],
   projectId: string | null,
+  options: { dryRun?: boolean } = {},
 ): Promise<AssignProjectResult> {
   const found = new Map<string, { batch_id: string | null; profile_id: string | null }>();
   for (const chunk of chunked(ids, ID_CHUNK)) {
@@ -71,17 +73,26 @@ export async function assignGenerationsToProject(
   const keys = [...batches];
   const profile = profileId != null ? " AND profile_id = ?" : "";
   let assigned = 0;
+  let outputs = 0;
   for (const chunk of chunked(keys, ID_CHUNK)) {
     const marks = chunk.map(() => "?").join(", ");
-    const binds: unknown[] = [projectId, userId, ...(profileId != null ? [profileId] : []), ...chunk];
+    const scope = [userId, ...(profileId != null ? [profileId] : []), ...chunk];
+    const where = `user_id = ?${profile} AND COALESCE(batch_id, id) IN (${marks})`;
+    const counts = await db
+      .prepare(`SELECT COUNT(*) AS total, SUM(project_id IS NOT ?) AS moving FROM generations WHERE ${where}`)
+      .bind(projectId, ...scope)
+      .first<{ total: number | null; moving: number | null }>();
+    outputs += Number(counts?.total ?? 0);
+    if (options.dryRun) {
+      assigned += Number(counts?.moving ?? 0);
+      continue;
+    }
+    // Rows already in the target are left out, so `assigned` counts only what moved.
     const outcome = await db
-      .prepare(
-        `UPDATE generations SET project_id = ?
-         WHERE user_id = ?${profile} AND COALESCE(batch_id, id) IN (${marks})`,
-      )
-      .bind(...binds)
+      .prepare(`UPDATE generations SET project_id = ? WHERE ${where} AND project_id IS NOT ?`)
+      .bind(projectId, ...scope, projectId)
       .run();
     assigned += Number(outcome.meta?.changes ?? 0);
   }
-  return { projectId, assigned, batches: keys, skipped };
+  return { projectId, assigned, outputs, batches: keys, skipped };
 }

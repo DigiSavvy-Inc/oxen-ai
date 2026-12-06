@@ -338,6 +338,7 @@ export function Sidebar({
   onCreateSlot,
   projects,
   onAssignProject,
+  onCountRuns,
   collections = null,
   collectionView = null,
   onOpenCollection,
@@ -426,6 +427,8 @@ export function Sidebar({
   projects?: ProjectSummary[];
   /** Moves whole runs into a project, or out with null; resolves to the result line. */
   onAssignProject?: (ids: string[], projectId: string | null) => Promise<string>;
+  /** Counts every output in the picked items' runs, so the menu can say a whole run moves. */
+  onCountRuns?: (ids: string[]) => Promise<number | null>;
   /** Collection controls for the Galleries list; null until collections are ready. */
   collections?: CollectionControls | null;
   /** The collection open in the Galleries pane, also the way back from a gallery opened in it. */
@@ -982,6 +985,7 @@ export function Sidebar({
               loaded={generations}
               projects={projects}
               onAssign={onAssignProject}
+              onCountRuns={onCountRuns}
               label={addToProjectLabel(livePicked.length)}
               placement="below"
             />
@@ -1254,6 +1258,7 @@ export function Sidebar({
                         onDelete={onDelete ? deleteIds : undefined}
                         projects={projects}
                         onAssignProject={onAssignProject}
+                        onCountRuns={onCountRuns}
                       />
                     </div>
                   ) : null}

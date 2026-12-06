@@ -4123,10 +4123,9 @@ app.post("/api/generations/delete", async (c) => {
 // Moves whole runs into a project, or out with projectId null, so their cost counts there (#104).
 app.post("/api/generations/project", async (c) => {
   const user = await requireUser(c);
-  const body = await c.req.json<{ ids?: unknown; projectId?: unknown }>().catch(() => ({
-    ids: null,
-    projectId: undefined,
-  }));
+  const body = await c.req
+    .json<{ ids?: unknown; projectId?: unknown; dryRun?: unknown }>()
+    .catch(() => ({ ids: null, projectId: undefined, dryRun: undefined }));
   const ids = parseBulkDeleteIds(body.ids);
   if (!ids) {
     throw new HTTPException(400, { message: `Send 1 to ${BULK_DELETE_MAX_IDS} generation ids` });
@@ -4139,7 +4138,11 @@ app.post("/api/generations/project", async (c) => {
   if (projectId && !(await projectAssignable(c.env.DB, user.id, profileId, projectId))) {
     throw new HTTPException(404, { message: "Project not found" });
   }
-  return c.json(await assignGenerationsToProject(c.env.DB, user.id, profileId, ids, projectId));
+  return c.json(
+    await assignGenerationsToProject(c.env.DB, user.id, profileId, ids, projectId, {
+      dryRun: body.dryRun === true,
+    }),
+  );
 });
 
 app.post("/api/library/cleanup", async (c) => {

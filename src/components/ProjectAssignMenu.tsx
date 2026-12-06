@@ -11,25 +11,47 @@ export function ProjectAssignMenu({
   loaded,
   projects,
   onAssign,
+  onCountRuns,
   label = "Add to project",
   placement = "above",
 }: {
   /** What the action takes: the ticked items, or the one being shown. */
   items: Generation[];
-  /** Every output already loaded, to tell when a pick covers only part of a run. */
+  /** Every output already loaded; stands in for the run size until the server count arrives. */
   loaded: readonly Generation[];
   projects: ProjectSummary[];
   /** Resolves to the plain-words result line. */
   onAssign: (ids: string[], projectId: string | null) => Promise<string>;
+  /** Every output in the picked items' runs, counted by the server, since a run can be partly loaded. */
+  onCountRuns?: (ids: string[]) => Promise<number | null>;
   label?: string;
   placement?: "above" | "below";
 }) {
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [runCount, setRunCount] = useState<{ key: string; outputs: number | null } | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const current = sharedProjectId(items);
-  const runNote = wholeRunNote(items, loaded);
+  const idsKey = items.map((item) => item.id).join(",");
+  const runNote = wholeRunNote(items, loaded, runCount?.key === idsKey ? runCount.outputs : null);
+
+  // The parent passes a fresh callback each render; a ref keeps the count to one request per pick.
+  const countRunsRef = useRef(onCountRuns);
+  useEffect(() => {
+    countRunsRef.current = onCountRuns;
+  });
+  useEffect(() => {
+    const count = countRunsRef.current;
+    if (!open || !count || !idsKey) return;
+    let live = true;
+    void count(idsKey.split(",")).then((outputs) => {
+      if (live) setRunCount({ key: idsKey, outputs });
+    });
+    return () => {
+      live = false;
+    };
+  }, [open, idsKey]);
 
   useEffect(() => {
     if (!open) return;
