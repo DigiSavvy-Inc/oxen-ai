@@ -110,7 +110,15 @@ On `succeeded`, `generation.resultUrl` is the media URL (a signed Studio URL onc
 
 `POST /api/generate` refuses a reference whose link has expired. `POST /api/media/renew` with `{ "urls": [...] }` (up to 64) returns a new link for each of your own files that Studio signed, `null` for a link it will not renew, and any other URL unchanged. The Studio UI does this before it submits.
 
-### 6. Delete
+### 6. Assign to a project
+
+`POST /api/generations/project` with `{ "ids": ["..."], "projectId": "<project id>" }` puts 1 to 200 generations in a project, so their cost counts toward that project's spend and they show in its job list. `"projectId": null` takes them out of every project; the files stay in the Library.
+
+A run moves whole: any output brings every row with the same `batchId`, because spend counts a batch once. Assigning media that is already in another project moves it there. The project must be yours and on the profile the request works in, or the answer is `404`. Nothing about the project itself changes (defaults, pinned files, galleries, Cast).
+
+It answers `{ "projectId", "assigned", "batches", "skipped" }`. `assigned` counts the rows that moved, batch-mates included, `batches` lists the runs, and `skipped` lists `{ "id", "reason" }` for ids that are not yours or no longer exist (`not-found`) or sit on another profile (`other-profile`). Skips never fail the request.
+
+### 7. Delete
 
 `DELETE /api/generations/<id>` removes one generation from Studio (the row, its tags, and its R2 files) and cancels it on Oxen when it is still running. Add `?fromOxen=1` to also remove the file from the Oxen repo.
 
