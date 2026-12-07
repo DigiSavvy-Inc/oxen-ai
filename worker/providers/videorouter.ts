@@ -104,6 +104,33 @@ export type VideoRouterModel = {
   } | null;
 };
 
+/** What `task_type` can ask of a model besides its default: change or continue the reference video. */
+export type VideoRouterTask = "extend" | "edit";
+
+/**
+ * Which models take `task_type`, by the last part of the id. The model list does not say, so this
+ * comes from POST /pricing/estimate (free; it runs the same checks as a job) on every video row with
+ * a video reference, 2026-12-07. Rows not matched answered 400 task_type_not_supported: Kling 4.0,
+ * H3, Magi-2, Wan 3.0 Prime, the unrestricted Wan 3.0 and Seedance 2.0 rows, and Seedance 2.0
+ * Fast and Mini. Wan 3.0 edits but does not extend; HappyWan does both. A host that changes answers
+ * with that 400, which the quote shows in VideoRouter's words.
+ */
+const TASK_RULES: { pattern: RegExp; tasks: VideoRouterTask[] }[] = [
+  { pattern: /^seedance-2[.-]5(?:-.+)?$/, tasks: ["extend", "edit"] },
+  { pattern: /^happywan(?:-prime)?$/, tasks: ["extend", "edit"] },
+  { pattern: /^(?:alibaba-)?wan-3\.0$/, tasks: ["edit"] },
+  { pattern: /^seedance-2\.0(?:-official)?$/, tasks: ["edit"] },
+  { pattern: /^pika-h3-flex$/, tasks: ["edit"] },
+];
+
+/** The tasks a video model takes through `task_type`. It also needs a video reference slot. */
+export function videoRouterTasks(model: Pick<VideoRouterModel, "id" | "capabilities">): VideoRouterTask[] | null {
+  const videos = model.capabilities?.input_references?.videos;
+  if (typeof videos !== "number" || videos < 1) return null;
+  const name = model.id.trim().toLowerCase().split("/").pop() ?? "";
+  return TASK_RULES.find((rule) => rule.pattern.test(name))?.tasks ?? null;
+}
+
 /** The composer controls for one VideoRouter model, built from capabilities and the rate keys. */
 export type VideoRouterControls = {
   modelId: string;
@@ -132,6 +159,8 @@ export type VideoRouterControls = {
    * (checked against POST /pricing/estimate on 2026-12-07). Null when the row lists none.
    */
   referenceVideoRates?: VideoRouterRates | null;
+  /** What `task_type` may ask of it (`videoRouterTasks`). Null when it takes none. */
+  tasks?: VideoRouterTask[] | null;
 };
 
 function finiteNumber(value: unknown): number | null {
@@ -264,6 +293,7 @@ export function controlsFromVideoRouterModel(model: VideoRouterModel): VideoRout
       references && references.images + references.videos + references.audio > 0 ? references : null,
     rates,
     referenceVideoRates: Object.keys(referenceVideoRates).length > 0 ? referenceVideoRates : null,
+    tasks: kind === "video" ? videoRouterTasks(model) : null,
   };
 }
 
@@ -283,9 +313,13 @@ export function providerRouting(settings: ProviderSettings): { allow_fallbacks: 
 /** One VideoRouter job body (the same body prices a quote). References must be https URLs. */
 export function videoRouterBody(job: ProviderJob, settings: ProviderSettings): Record<string, unknown> {
   const body: Record<string, unknown> = { model: job.model.trim(), prompt: job.prompt.trim() };
-  if (job.durationSecs != null && Number.isFinite(job.durationSecs)) body.duration_secs = job.durationSecs;
+  // Edit keeps the clip's length and frame, so it sends neither; extend reads duration_secs as the
+  // seconds to add.
+  const edit = job.taskType === "edit";
+  if (job.taskType) body.task_type = job.taskType;
+  if (!edit && job.durationSecs != null && Number.isFinite(job.durationSecs)) body.duration_secs = job.durationSecs;
   if (job.resolution) body.resolution = job.resolution;
-  if (job.aspectRatio) body.aspect_ratio = job.aspectRatio;
+  if (!edit && job.aspectRatio) body.aspect_ratio = job.aspectRatio;
   if (typeof job.generateAudio === "boolean") body.generate_audio = job.generateAudio;
   if (job.startImageUrl) body.start_image_url = job.startImageUrl;
   if (job.endImageUrl) body.end_image_url = job.endImageUrl;

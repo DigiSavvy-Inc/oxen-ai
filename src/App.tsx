@@ -174,7 +174,10 @@ import {
   audioLengthToSend,
   providerVoiceBlock,
   providerModelPrice,
+  PROVIDER_TASKS,
   providerModelLimits,
+  providerTaskSupport,
+  type ProviderTask,
   providerModelMisfit,
   providerModelPriceLabel,
   sortFittingFirst,
@@ -466,6 +469,8 @@ export default function App() {
   const [resolution, setResolution] = useState("");
   const [outputFormat, setOutputFormat] = useState("");
   const [referenceTask, setReferenceTask] = useState("");
+  /** VideoRouter's Task (#99): picked before the model, it narrows the model menu to those that can. */
+  const [providerTask, setProviderTask] = useState<ProviderTask>("auto");
   const [sampleRate, setSampleRate] = useState("");
   const [speed, setSpeed] = useState("");
   const [volume, setVolume] = useState("");
@@ -901,6 +906,10 @@ export default function App() {
   /** The selected model's entry in a provider's own list; null on Oxen. */
   const providerModel =
     activeProvider === "oxen" ? null : (providerModels.find((item) => item.modelId === model) ?? null);
+  const providerTaskOn = activeProvider !== "oxen" && (mode === "reference-to-video" || mode === "video-to-video");
+  const vrTask: ProviderTask = providerTaskOn ? providerTask : "auto";
+  /** "task" when the job sends task_type, "model" when the model is the task, null when it cannot. */
+  const vrTaskSupport = providerModel && vrTask !== "auto" ? providerTaskSupport(providerModel, vrTask) : null;
   const needsVoice = providerTakesVoice(providerModel);
   const takesLength = providerTakesLength(providerModel);
   // Image slots depend on the mode (Image → Image needs one), so the controls follow it.
@@ -934,11 +943,17 @@ export default function App() {
     return misfits;
   }, [activeProvider, providerModels, attachedCounts]);
   const modelMisfit = useCallback((modelId: string) => modelMisfits.get(modelId) ?? null, [modelMisfits]);
-  const menuModels = useMemo(
-    () =>
-      activeProvider === "oxen" ? models : sortFittingFirst(sortModelsByPrice(models, modelPrices), modelMisfit),
-    [activeProvider, models, modelPrices, modelMisfit],
-  );
+  const menuModels = useMemo(() => {
+    if (activeProvider === "oxen") return models;
+    const forTask =
+      vrTask === "auto"
+        ? models
+        : models.filter((item) => {
+            const entry = providerModels.find((candidate) => candidate.modelId === item.id);
+            return Boolean(entry && providerTaskSupport(entry, vrTask));
+          });
+    return sortFittingFirst(sortModelsByPrice(forTask, modelPrices), modelMisfit);
+  }, [activeProvider, models, modelPrices, modelMisfit, vrTask, providerModels]);
   const modelDetail = useCallback(
     (modelId: string) => {
       const misfit = modelMisfits.get(modelId);
@@ -2080,6 +2095,7 @@ export default function App() {
       if (sent != null && sent !== "") body.duration = sent;
     }
     if (resolution) body.resolution = resolution;
+    if (vrTaskSupport === "task") body.omni_reference_task_type = vrTask;
     if (controls.aspectRatios?.length) body.aspect_ratio = aspectRatio;
     if (controls.generateAudio) body.generate_audio = generateAudio;
     const local = "local";
@@ -2106,6 +2122,8 @@ export default function App() {
     takesLength,
     audioLength,
     prompt,
+    vrTask,
+    vrTaskSupport,
   ]);
 
   useEffect(() => {
@@ -2362,10 +2380,19 @@ export default function App() {
         }) ?? null)
       : null;
   const voiceBlock = mode === "text-to-audio" ? providerVoiceBlock(providerModel, voice) : null;
+  // Edit and extend change or continue one clip, so exactly one video has to go out with the job.
+  const providerTaskBlock =
+    vrTask !== "auto" && model && videoCount !== 1
+      ? `${vrTask === "edit" ? "Edit video" : "Extend video"} needs exactly one reference video${
+          videoCount > 1 ? `, and ${videoCount} are attached` : ""
+        }. ${videoCount > 1 ? "Remove the others" : "Add the clip and mention it with @"}.`
+      : null;
   const generateBlock = unattachedMention
     ? `The prompt mentions ${unattachedMention}, which isn’t attached. Attach it in the references or take it out of the prompt.`
     : voiceBlock
       ? voiceBlock
+    : providerTaskBlock
+      ? providerTaskBlock
     : heldRequired
       ? `This model needs ${heldRequired.kind === "audio" ? "an audio file" : heldRequired.kind === "image" ? "an image" : "a video"}, and the one attached isn’t mentioned in the prompt, so it won’t be sent. Mention it with @ or remove it.`
     : composerReady && quoteRequired && mode !== "chat" && providerQuoteError
@@ -4445,6 +4472,7 @@ export default function App() {
         payload.aspect_ratio = seedanceReferenceVideoRatio(model, videos.length, chosen);
       }
       if (modeIsVideo(mode) && task) payload.omni_reference_task_type = task;
+      if (activeProvider !== "oxen" && vrTaskSupport === "task") payload.omni_reference_task_type = vrTask;
       if (modeIsVideo(mode)) {
         const sent = durationToSend(duration, controls?.duration ?? null);
         const locked = lockedDuration(controls?.durationLock, task, controls?.duration ?? null, sent);
@@ -5182,9 +5210,22 @@ export default function App() {
             onResolutionChange={rememberParam(setResolution)}
             outputFormat={outputFormat}
             onOutputFormatChange={rememberParam(setOutputFormat)}
-            referenceTask={referenceTask}
+            referenceTask={providerTaskOn ? providerTask : referenceTask}
+            taskChoices={providerTaskOn ? PROVIDER_TASKS : undefined}
+            taskNote={
+              vrTask === "extend" && vrTaskSupport === "task"
+                ? "Length is the seconds added to the clip."
+                : null
+            }
             onReferenceTaskChange={(value) => {
               paramsTouched.current = true;
+              if (providerTaskOn) {
+                const next = (PROVIDER_TASKS as string[]).includes(value) ? (value as ProviderTask) : "auto";
+                setProviderTask(next);
+                // The menu now lists only models that can do it; one that cannot is cleared.
+                if (next !== "auto" && providerModel && !providerTaskSupport(providerModel, next)) setModel("");
+                return;
+              }
               setReferenceTask(value);
               const lock = controls?.aspectLock;
               if (lock && lock.tasks.includes(value)) setAspectRatio(lock.value);

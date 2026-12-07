@@ -226,6 +226,25 @@ export function needsSourceVideo(
   );
 }
 
+export type ProviderTask = "auto" | "extend" | "edit";
+export const PROVIDER_TASKS: ProviderTask[] = ["auto", "extend", "edit"];
+
+/**
+ * How a VideoRouter model does a task: "task" sends `task_type` (Seedance 2.5, HappyWan, and Wan 3.0
+ * for edit), "model" means the model is the task itself (an extend-only row such as flux-3-extend,
+ * which takes the clip as its one reference), null means it cannot. Auto is every model.
+ */
+export function providerTaskSupport(
+  controls: Pick<VideoRouterControls, "modelId" | "startImage" | "references"> &
+    Partial<Pick<VideoRouterControls, "kind" | "tasks">>,
+  task: ProviderTask,
+): "task" | "model" | null {
+  if (task === "auto") return "model";
+  if (controls.tasks?.includes(task)) return "task";
+  if (task === "extend" && needsSourceVideo(controls) && /extend/i.test(controls.modelId)) return "model";
+  return null;
+}
+
 function supportsMode(controls: VideoRouterControls, mode: GenerationMode | null): boolean {
   const kind = controlsKind(controls);
   // Image models list no capabilities, so each one is offered for both image modes. Nothing says
@@ -355,6 +374,8 @@ export function providerModelControls(controls: VideoRouterControls, mode: Gener
     mentionKinds: slots.map((slot) => slot.kind as "image" | "video" | "audio"),
     pricing: null,
     frames: frames ? { references: slots.some((slot) => slot.kind === "image"), firstFace: false, lastFace: false } : null,
+    // Edit keeps the clip's length, so Length reads Auto (the worker sends no duration for it).
+    durationLock: controls.tasks?.includes("edit") ? { value: "", tasks: ["edit"] } : null,
   };
 }
 

@@ -186,6 +186,8 @@ export type ProviderJob = {
   count: number;
   /** A speech model's voice id. */
   voice?: string;
+  /** VideoRouter `task_type`: continue or change the one reference video. Absent means the model's own default. */
+  taskType?: "edit" | "extend";
 };
 
 /** Per-user provider settings stored with the key (provider_keys.settings_json). */

@@ -29,6 +29,8 @@ export type ProviderRequestBody = {
   num_generations?: unknown;
   /** A speech model's voice id. */
   voice?: unknown;
+  /** Edit or extend the reference video (VideoRouter `task_type`). Auto or missing sends none. */
+  omni_reference_task_type?: unknown;
 };
 
 export type ParsedProviderJob =
@@ -92,6 +94,15 @@ export function providerJobFromBody(
   const videoOn = kind === "video";
   const imagesOn = kind !== "audio";
   const voice = text(body.voice).slice(0, VOICE_MAX) || undefined;
+  const task = text(body.omni_reference_task_type);
+  const taskType = videoOn && (task === "edit" || task === "extend") ? task : undefined;
+  // VideoRouter takes exactly one video_url for edit and extend: the clip to change or continue.
+  if (taskType && videos.length !== 1) {
+    return {
+      ok: false,
+      message: `${taskType === "edit" ? "Edit video" : "Extend video"} needs exactly one reference video`,
+    };
+  }
   const rawDuration = typeof body.duration === "string" ? Number(body.duration) : body.duration;
   const durationSecs =
     typeof rawDuration === "number" && Number.isFinite(rawDuration) && rawDuration > 0 ? rawDuration : undefined;
@@ -113,6 +124,7 @@ export function providerJobFromBody(
       audios: videoOn ? audios : [],
       count: providerCount(body.num_generations, provider),
       ...(kind === "audio" && voice ? { voice } : {}),
+      ...(taskType ? { taskType } : {}),
     },
   };
 }
@@ -137,5 +149,6 @@ export function providerJobRecord(job: ProviderJob): Record<string, unknown> {
   if (job.videos.length > 0) record.input_videos = job.videos;
   if (job.audios.length > 0) record.input_audios = job.audios;
   if (job.voice) record.voice = job.voice;
+  if (job.taskType) record.omni_reference_task_type = job.taskType;
   return record;
 }

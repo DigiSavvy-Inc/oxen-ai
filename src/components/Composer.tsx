@@ -285,6 +285,10 @@ type Props = {
   outputFormat: string;
   onOutputFormatChange: (value: string) => void;
   referenceTask?: string;
+  /** Task values to offer whatever the model (VideoRouter picks the task first). Else the model's own. */
+  taskChoices?: readonly string[];
+  /** A line added under the Task hint, such as what Length means for this task. */
+  taskNote?: string | null;
   onReferenceTaskChange?: (value: string) => void;
   sampleRate?: string;
   onSampleRateChange?: (value: string) => void;
@@ -477,7 +481,7 @@ export function Composer(props: Props) {
     props.mode === "image-to-image" ||
     props.mode === "reference-to-video" ||
     props.mode === "video-to-video";
-  const referenceTasks = props.controls?.referenceTask?.filter(
+  const referenceTasks = (props.taskChoices ?? props.controls?.referenceTask)?.filter(
     (value) => value === "auto" || value === "edit" || value === "extend",
   );
   const showReferenceTask = Boolean(
@@ -509,7 +513,8 @@ export function Composer(props: Props) {
   const taskHintBase = showReferenceTask
     ? referenceTaskHint(props.referenceTask, props.controls?.outputFormat)
     : null;
-  const taskHint = taskHintBase && durationLocked ? `${taskHintBase} Length stays on Auto.` : taskHintBase;
+  const taskHintLocked = taskHintBase && durationLocked ? `${taskHintBase} Length stays on Auto.` : taskHintBase;
+  const taskHint = taskHintLocked && props.taskNote ? `${taskHintLocked} ${props.taskNote}` : taskHintLocked;
   const showAspect =
     props.mode === "text-to-audio" || props.controls?.frames
       ? Boolean(props.controls?.aspectRatios && props.controls.aspectRatios.length > 0)
