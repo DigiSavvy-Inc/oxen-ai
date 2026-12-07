@@ -212,6 +212,20 @@ export function effectiveProvider(
   return providerChoices(providers, mode).some((provider) => provider.id === chosen) ? chosen : "oxen";
 }
 
+/**
+ * A video row that only continues or re-times a clip it is given: extend and motion-control rows
+ * list one reference video and no images or start frame. With no clip they can only fail, so Text →
+ * Video does not offer them.
+ */
+export function needsSourceVideo(
+  controls: Pick<VideoRouterControls, "startImage" | "references"> & Partial<Pick<VideoRouterControls, "kind">>,
+): boolean {
+  const refs = controls.references;
+  return (
+    controlsKind(controls) === "video" && !controls.startImage && refs != null && refs.videos > 0 && refs.images === 0
+  );
+}
+
 function supportsMode(controls: VideoRouterControls, mode: GenerationMode | null): boolean {
   const kind = controlsKind(controls);
   // Image models list no capabilities, so each one is offered for both image modes. Nothing says
@@ -220,7 +234,7 @@ function supportsMode(controls: VideoRouterControls, mode: GenerationMode | null
   if (kind !== "video") return mode === "text-to-audio";
   switch (mode) {
     case "text-to-video":
-      return true;
+      return !needsSourceVideo(controls);
     case "reference-to-video":
       return controls.startImage || (controls.references?.images ?? 0) > 0;
     case "video-to-video":
@@ -356,6 +370,11 @@ export type ModelPrice = {
   usd: number;
   seconds: number | null;
   resolution: string | null;
+  /**
+   * With a reference video attached: USD (fee included, per output) for each second of that video,
+   * which is billed on top of the output seconds. Studio does not know the clip's length here.
+   */
+  perReferenceSecond?: number;
   per?: "image" | "song" | "second" | "1,000 characters";
   count?: number;
 };
@@ -382,8 +401,9 @@ function cheapestRate(rates: [string, number][]): [string, number] | undefined {
  * song, sound-effect, and speech rates (#94) are priced per their unit; an unknown unit has none.
  */
 export function providerModelPrice(
-  controls: Pick<VideoRouterControls, "rates" | "duration"> & Partial<Pick<VideoRouterControls, "kind" | "unit">>,
-  opts: { duration: unknown; resolution: string; count: number },
+  controls: Pick<VideoRouterControls, "rates" | "duration"> &
+    Partial<Pick<VideoRouterControls, "kind" | "unit" | "referenceVideoRates">>,
+  opts: { duration: unknown; resolution: string; count: number; referenceVideo?: boolean },
 ): ModelPrice | null {
   const kind = controls.kind ?? "video";
   if (kind !== "video") {
@@ -412,7 +432,9 @@ export function providerModelPrice(
         return null;
     }
   }
-  const rates = pricedRates(controls.rates);
+  // A reference video switches the job to the reference rate card when the row lists one.
+  const refCard = opts.referenceVideo ? pricedRates(controls.referenceVideoRates ?? undefined) : [];
+  const rates = refCard.length > 0 ? refCard : pricedRates(controls.rates);
   if (rates.length === 0) return null;
   const asked = rates.find(([key]) => key === opts.resolution);
   const flat = rates.find(([key]) => key === "*");
@@ -423,7 +445,12 @@ export function providerModelPrice(
   if (controls.duration) seconds = Math.min(Math.max(seconds, controls.duration.min), controls.duration.max);
   const count = Math.max(1, Math.floor(opts.count) || 1);
   const total = rate * seconds * (1 + VIDEOROUTER_FEE_RATE) * count;
-  return { usd: Math.round(total * 10_000) / 10_000, seconds, resolution: key === "*" ? null : key };
+  return {
+    usd: Math.round(total * 10_000) / 10_000,
+    seconds,
+    resolution: key === "*" ? null : key,
+    ...(opts.referenceVideo ? { perReferenceSecond: round4(rate * (1 + VIDEOROUTER_FEE_RATE)) } : {}),
+  };
 }
 
 /**
@@ -441,7 +468,65 @@ export function providerModelPriceLabel(price: ModelPrice): string {
   }
   const parts = [`about ${formatChargeUsd(price.usd)}`, `${price.seconds}s`];
   if (price.resolution) parts.push(price.resolution);
+  if (price.perReferenceSecond != null) parts.push(`+ ${formatChargeUsd(price.perReferenceSecond)}/s of ref video`);
   return parts.join(" · ");
+}
+
+/** What a video row takes, for the menu: "30 img · 10 vid · 10 aud", or "first/last frame". */
+export function providerModelLimits(
+  controls: Pick<VideoRouterControls, "references" | "startImage" | "endImage"> & Partial<Pick<VideoRouterControls, "kind">>,
+): string | null {
+  if (controlsKind(controls) !== "video") return null;
+  const refs = controls.references;
+  if (refs) {
+    const parts = [
+      refs.images > 0 ? `${refs.images} img` : null,
+      refs.videos > 0 ? `${refs.videos} vid` : null,
+      refs.audio > 0 ? `${refs.audio} aud` : null,
+    ].filter((part): part is string => Boolean(part));
+    if (parts.length > 0) return parts.join(" · ");
+  }
+  if (controls.startImage && controls.endImage) return "first/last frame";
+  if (controls.startImage) return "first frame";
+  return null;
+}
+
+export type AttachedCounts = { image: number; video: number; audio: number };
+
+/**
+ * Why a video row cannot take what is attached now, or null when it can. A file the model cannot
+ * take is skipped at Generate, so the menu says so before the pick. A frames-only row takes two
+ * images (first and last frame).
+ */
+export function providerModelMisfit(
+  controls: Pick<VideoRouterControls, "references" | "startImage" | "endImage"> & Partial<Pick<VideoRouterControls, "kind">>,
+  attached: AttachedCounts,
+): string | null {
+  if (controlsKind(controls) !== "video") return null;
+  const refs = controls.references;
+  const frameImages = controls.startImage ? (controls.endImage ? 2 : 1) : 0;
+  const caps = {
+    image: Math.max(refs?.images ?? 0, frameImages),
+    video: refs?.videos ?? 0,
+    audio: refs?.audio ?? 0,
+  };
+  const words = { image: ["image", "images"], video: ["video", "videos"], audio: ["audio", "audio"] } as const;
+  for (const kind of ["video", "audio", "image"] as const) {
+    const have = attached[kind];
+    if (have === 0 || have <= caps[kind]) continue;
+    if (caps[kind] === 0) return `Takes no ${words[kind][1]}`;
+    return `Takes ${caps[kind]} ${words[kind][caps[kind] === 1 ? 0 : 1]} at most`;
+  }
+  return null;
+}
+
+/** Rows that take what is attached first; the rest keep their order after them. */
+export function sortFittingFirst<T extends { id: string }>(
+  models: readonly T[],
+  misfit: (id: string) => string | null,
+): T[] {
+  const fit = models.filter((model) => !misfit(model.id));
+  return fit.length === models.length ? [...models] : [...fit, ...models.filter((model) => misfit(model.id))];
 }
 
 /** Cheapest first. Models with no price go last. Ties keep the order they came in. */

@@ -18,6 +18,8 @@ type Props = {
   emptyOption?: string;
   /** A second line under the name, such as what the model accepts. */
   detail?: (model: MenuModel) => string | null;
+  /** A row that still works but would leave something out (its detail says what). Shown muted. */
+  muted?: (model: MenuModel) => boolean;
   disabled?: boolean;
   id?: string;
   /** Fill the row it sits in, and open toward whichever side has room. The composer's opens upward. */
@@ -30,7 +32,7 @@ const POP_WIDTH = 320;
 const POP_HEIGHT = 320;
 
 export function ModelMenu(props: Props) {
-  const { models, preferred, value, onChange, emptyOption, detail, disabled = false, block = false } = props;
+  const { models, preferred, value, onChange, emptyOption, detail, muted, disabled = false, block = false } = props;
   const [open, setOpen] = useState(false);
   const [hot, setHot] = useState(0);
   const [ownQuery, setOwnQuery] = useState("");
@@ -200,6 +202,7 @@ export function ModelMenu(props: Props) {
         model={model}
         label={model.id ? modelLabel(model) : (emptyOption ?? "")}
         detail={model.id ? (detail?.(model) ?? null) : null}
+        muted={model.id ? (muted?.(model) ?? false) : false}
         selected={model.id === value}
         hot={index === activeHot}
         onHot={() => setHot(index)}
@@ -298,6 +301,7 @@ function ModelOption({
   model,
   label,
   detail,
+  muted,
   selected,
   hot,
   onHot,
@@ -307,6 +311,7 @@ function ModelOption({
   model: MenuModel;
   label: string;
   detail: string | null;
+  muted: boolean;
   selected: boolean;
   hot: boolean;
   onHot: () => void;
@@ -319,7 +324,7 @@ function ModelOption({
       role="option"
       aria-selected={selected}
       data-hot={hot ? "true" : undefined}
-      className={`model-menu-option${hot ? " is-hot" : ""}${selected ? " is-selected" : ""}`}
+      className={`model-menu-option${hot ? " is-hot" : ""}${selected ? " is-selected" : ""}${muted ? " is-muted" : ""}`}
       onPointerEnter={onHot}
       onMouseDown={(event) => {
         event.preventDefault();

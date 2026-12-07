@@ -174,7 +174,10 @@ import {
   audioLengthToSend,
   providerVoiceBlock,
   providerModelPrice,
+  providerModelLimits,
+  providerModelMisfit,
   providerModelPriceLabel,
+  sortFittingFirst,
   showProviderNames,
   sortModelsByPrice,
   type ModelPrice,
@@ -904,24 +907,48 @@ export default function App() {
   const providerControlsMode = activeProvider === "oxen" ? null : mode;
   // On a provider with a rate card, the model menu shows each model's price for the duration,
   // resolution, and count set now, cheapest first.
+  // What the references hold now, in the modes that send them. It picks the rate card (a reference
+  // video bills on its own seconds too) and marks rows that would skip some of the files.
+  const attachedCounts = useMemo(() => {
+    const counts = { image: 0, video: 0, audio: 0 };
+    if (mode !== "reference-to-video" && mode !== "video-to-video") return counts;
+    for (const item of staged) counts[item.kind] += 1;
+    return counts;
+  }, [mode, staged]);
   const modelPrices = useMemo(() => {
     const prices = new Map<string, ModelPrice | null>();
     if (activeProvider === "oxen") return prices;
+    const referenceVideo = attachedCounts.video > 0;
     for (const entry of providerModels) {
-      prices.set(entry.modelId, providerModelPrice(entry, { duration, resolution, count: numGenerations }));
+      prices.set(entry.modelId, providerModelPrice(entry, { duration, resolution, count: numGenerations, referenceVideo }));
     }
     return prices;
-  }, [activeProvider, providerModels, duration, resolution, numGenerations]);
+  }, [activeProvider, providerModels, duration, resolution, numGenerations, attachedCounts]);
+  const modelMisfits = useMemo(() => {
+    const misfits = new Map<string, string>();
+    if (activeProvider === "oxen") return misfits;
+    for (const entry of providerModels) {
+      const reason = providerModelMisfit(entry, attachedCounts);
+      if (reason) misfits.set(entry.modelId, reason);
+    }
+    return misfits;
+  }, [activeProvider, providerModels, attachedCounts]);
+  const modelMisfit = useCallback((modelId: string) => modelMisfits.get(modelId) ?? null, [modelMisfits]);
   const menuModels = useMemo(
-    () => (activeProvider === "oxen" ? models : sortModelsByPrice(models, modelPrices)),
-    [activeProvider, models, modelPrices],
+    () =>
+      activeProvider === "oxen" ? models : sortFittingFirst(sortModelsByPrice(models, modelPrices), modelMisfit),
+    [activeProvider, models, modelPrices, modelMisfit],
   );
   const modelDetail = useCallback(
     (modelId: string) => {
+      const misfit = modelMisfits.get(modelId);
+      if (misfit) return misfit;
       const price = modelPrices.get(modelId);
-      return price ? providerModelPriceLabel(price) : null;
+      const entry = providerModels.find((item) => item.modelId === modelId);
+      const parts = [price ? providerModelPriceLabel(price) : null, entry ? providerModelLimits(entry) : null];
+      return parts.filter((part): part is string => Boolean(part)).join(" · ") || null;
     },
-    [modelPrices],
+    [modelMisfits, modelPrices, providerModels],
   );
 
   const refreshProviders = useCallback(async () => {
@@ -5098,6 +5125,7 @@ export default function App() {
             onModeChange={handleModeChange}
             models={menuModels}
             modelDetail={activeProvider === "oxen" ? undefined : modelDetail}
+            modelMisfit={activeProvider === "oxen" ? undefined : modelMisfit}
             preferred={favorites}
             model={model}
             onModelChange={handleModelChange}

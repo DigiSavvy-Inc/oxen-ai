@@ -361,6 +361,8 @@ type Props = {
   providerBalance?: number | null;
   /** A second line under each model in the menu, such as its price for the current settings. */
   modelDetail?: (modelId: string) => string | null;
+  /** Why a model cannot take the attached files; such rows show muted. */
+  modelMisfit?: (modelId: string) => string | null;
   /** More than one provider key is saved, so the provider is named where money is committed. */
   showProviderName?: boolean;
   /** The project switcher at the left of the builder's header row. */
@@ -2321,6 +2323,7 @@ export function Composer(props: Props) {
             onQueryChange={props.onModelQueryChange}
             onChange={props.onModelChange}
             detail={props.modelDetail ? (entry) => props.modelDetail?.(entry.id) ?? null : undefined}
+            muted={props.modelMisfit ? (entry) => Boolean(props.modelMisfit?.(entry.id)) : undefined}
           />
           {props.mode !== "chat" ? (
           <>

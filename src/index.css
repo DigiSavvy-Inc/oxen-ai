@@ -5505,6 +5505,11 @@ button.history-expand-preview {
   color: var(--text-muted);
 }
 
+/* A model that would skip some attached files: still pickable, its detail says what it leaves out. */
+.model-menu-option.is-muted .model-menu-option-name {
+  color: var(--text-muted);
+}
+
 .model-menu-empty {
   padding: 10px 8px;
   font-size: 12px;

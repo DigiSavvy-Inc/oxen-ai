@@ -126,6 +126,12 @@ export type VideoRouterControls = {
   references: { images: number; videos: number; audio: number; combined: number | null } | null;
   /** USD per second at each resolution (or `*`), before the platform fee. */
   rates: VideoRouterRates;
+  /**
+   * The per-second rates once a reference video is attached. That job is billed on the output
+   * seconds plus the reference video's seconds, at these rates when listed, else at `rates`
+   * (checked against POST /pricing/estimate on 2026-12-07). Null when the row lists none.
+   */
+  referenceVideoRates?: VideoRouterRates | null;
 };
 
 function finiteNumber(value: unknown): number | null {
@@ -135,6 +141,15 @@ function finiteNumber(value: unknown): number | null {
 function nonNegativeInt(value: unknown): number {
   const n = finiteNumber(value);
   return n != null && n > 0 ? Math.floor(n) : 0;
+}
+
+function cleanRates(raw: VideoRouterRates | null | undefined): VideoRouterRates {
+  const rates: VideoRouterRates = {};
+  for (const [key, value] of Object.entries(raw ?? {})) {
+    const rate = finiteNumber(value);
+    if (rate != null && rate >= 0) rates[key] = rate;
+  }
+  return rates;
 }
 
 /** Only video jobs on /v1/videos. The list also carries image, audio, chat, and lipsync models. */
@@ -212,11 +227,8 @@ export function imageSizeFields(option: string | null | undefined): Record<strin
 export function controlsFromVideoRouterModel(model: VideoRouterModel): VideoRouterControls {
   const kind = modelKind(model);
   const caps = model.capabilities ?? {};
-  const rates: VideoRouterRates = {};
-  for (const [key, value] of Object.entries(model.pricing?.rates ?? {})) {
-    const rate = finiteNumber(value);
-    if (rate != null && rate >= 0) rates[key] = rate;
-  }
+  const rates = cleanRates(model.pricing?.rates);
+  const referenceVideoRates = cleanRates(model.pricing?.reference_video_rates);
   const resolutions = isAudioKind(kind)
     ? []
     : kind === "image"
@@ -251,6 +263,7 @@ export function controlsFromVideoRouterModel(model: VideoRouterModel): VideoRout
     references:
       references && references.images + references.videos + references.audio > 0 ? references : null,
     rates,
+    referenceVideoRates: Object.keys(referenceVideoRates).length > 0 ? referenceVideoRates : null,
   };
 }
 
@@ -402,7 +415,9 @@ function estimateNotes(raw: unknown): string[] {
 /**
  * POST /pricing/estimate → a quote. `max_cost_usd` missing means the estimate is the most it costs.
  * `estimated_cost_usd: null` (token-billed or settled at cost) is a quote with no price, and its
- * `notes` say why; any other answer without a number is no quote at all.
+ * `notes` say why; any other answer without a number is no quote at all. A priced quote keeps its
+ * notes too: a reference video with no length is priced at the model's longest accepted length,
+ * and the note is the only thing that says why the figure is high.
  */
 export function quoteFromEstimate(data: unknown): ProviderQuote | null {
   if (!data || typeof data !== "object") return null;
@@ -427,7 +442,7 @@ export function quoteFromEstimate(data: unknown): ProviderQuote | null {
     typeof record.max_cost_usd === "string" ? Number(record.max_cost_usd) : record.max_cost_usd,
   );
   const maxUsd = rawMax != null && rawMax >= estimateUsd ? rawMax : estimateUsd;
-  return { estimateUsd, maxUsd, notes: quoteNotes(record.request_check) };
+  return { estimateUsd, maxUsd, notes: [...estimateNotes(record.notes), ...quoteNotes(record.request_check)] };
 }
 
 /** The quote for `count` separate jobs. */
