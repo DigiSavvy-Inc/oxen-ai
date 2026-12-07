@@ -697,7 +697,7 @@ export const api = {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
-    }).then((r) => parseJson<{ reply: string }>(r)),
+    }).then((r) => parseJson<{ reply: string; costUsd?: number | null }>(r)),
   listGenerations: (
     scope: "active" | "library" = "library",
     options?: {

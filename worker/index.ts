@@ -257,7 +257,7 @@ import {
   removeStudioGeneration,
   removeStudioGenerations,
 } from "./library";
-import { chatReplyText, sanitizeChatRequest } from "./chat";
+import { chatReplyText, chatUsageCost, sanitizeChatRequest } from "./chat";
 import { GENERATION_MODES } from "./model-modes";
 import { flux3VideoModel } from "./flux-video";
 import { seedAudioModel } from "./seed-audio";
@@ -3886,7 +3886,7 @@ app.post("/api/chat", async (c) => {
   if (!reply) {
     throw new HTTPException(502, { message: "Oxen chat returned no text" });
   }
-  return c.json({ reply });
+  return c.json({ reply, costUsd: chatUsageCost(remote) });
 });
 
 function runInBackground(c: Context<{ Bindings: Env; Variables: Variables }>, work: Promise<unknown>) {

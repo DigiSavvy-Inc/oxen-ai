@@ -93,10 +93,10 @@ export function audioLengthToSend(value: string): number | undefined {
 }
 
 /**
- * Dollars and cents; a few cents or less keep a third decimal so $0.013 does not read as $0.01.
+ * A generation charge in dollars. A few cents keep a third decimal so $0.013 does not read as $0.01.
  * Under a cent, two figures that mean something, so $0.0002 does not read as $0.000 or free.
  */
-function usd(amount: number): string {
+export function formatChargeUsd(amount: number): string {
   const size = Math.abs(amount);
   if (size > 0 && size < 0.00995) {
     const digits = Math.min(8, 1 - Math.floor(Math.log10(size)));
@@ -113,8 +113,8 @@ function usd(amount: number): string {
  */
 export function quoteLabel(quote: Pick<ProviderQuote, "estimateUsd" | "maxUsd">): string {
   if (quote.estimateUsd == null) return "price known after the job";
-  const low = usd(quote.estimateUsd);
-  const high = usd(Math.max(quote.maxUsd ?? quote.estimateUsd, quote.estimateUsd));
+  const low = formatChargeUsd(quote.estimateUsd);
+  const high = formatChargeUsd(Math.max(quote.maxUsd ?? quote.estimateUsd, quote.estimateUsd));
   return high !== low ? `about ${low}, up to about ${high}` : `about ${low}`;
 }
 
@@ -152,14 +152,14 @@ export function runningOnLabel(provider: ProviderId | string | null | undefined,
 export function recordCostLabel(cost: { estimate: number | null; max?: number | null; actual?: number | null }): string | null {
   if (cost.actual != null) {
     return cost.estimate != null && chargeDiffersFromQuote(cost.estimate, cost.actual)
-      ? `Quoted ${usd(cost.estimate)} · Charged ${usd(cost.actual)}`
-      : `${usd(cost.actual)} charged`;
+      ? `Quoted ${formatChargeUsd(cost.estimate)} · Charged ${formatChargeUsd(cost.actual)}`
+      : `${formatChargeUsd(cost.actual)} charged`;
   }
   if (cost.estimate == null) return null;
   // A recorded maximum means a provider quoted it, and a quote is an estimate.
   return cost.max != null
     ? quoteLabel({ estimateUsd: cost.estimate, maxUsd: Math.max(cost.max, cost.estimate) })
-    : usd(cost.estimate);
+    : formatChargeUsd(cost.estimate);
 }
 
 /** One generation's provider text for History and the peek, with the real charge once known. */
@@ -169,7 +169,7 @@ export function generationProviderText(
 ): string | null {
   const who = recordProviderLabel(generation.provider, generation.providerHost, namesOn);
   if (!who) return null;
-  return generation.actualCostUsd != null ? `${who} · ${usd(generation.actualCostUsd)} charged` : who;
+  return generation.actualCostUsd != null ? `${who} · ${formatChargeUsd(generation.actualCostUsd)} charged` : who;
 }
 
 /** The provider's name when every item ran on the same provider other than Oxen; null otherwise. */
@@ -434,12 +434,12 @@ export function providerModelPriceLabel(price: ModelPrice): string {
   if (price.per) {
     const many = (price.per === "image" || price.per === "song") && (price.count ?? 1) > 1;
     const parts = many
-      ? [`about ${usd(price.usd)}`, `${price.count} ${price.per}s`]
-      : [`about ${usd(price.usd)} per ${price.per}`];
+      ? [`about ${formatChargeUsd(price.usd)}`, `${price.count} ${price.per}s`]
+      : [`about ${formatChargeUsd(price.usd)} per ${price.per}`];
     if (price.resolution) parts.push(price.resolution);
     return parts.join(" · ");
   }
-  const parts = [`about ${usd(price.usd)}`, `${price.seconds}s`];
+  const parts = [`about ${formatChargeUsd(price.usd)}`, `${price.seconds}s`];
   if (price.resolution) parts.push(price.resolution);
   return parts.join(" · ");
 }

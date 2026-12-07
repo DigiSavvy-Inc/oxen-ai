@@ -115,7 +115,7 @@ import {
   type DeleteResult,
   type DeleteScope,
 } from "./lib/media-delete";
-import { chatMessagesFromTurns, type ChatTurn } from "./lib/chat";
+import { acceptChatCost, chatMessagesFromTurns, type ChatTurn } from "./lib/chat";
 import { filesFromList, partitionMediaFiles } from "./lib/files";
 import {
   appendGalleryUploads,
@@ -4265,11 +4265,14 @@ export default function App() {
           ...chatTurns,
           { role: "user", text: prompt.trim(), images, files },
         ];
-        const { reply } = await api.chat({
+        const { reply, costUsd } = await api.chat({
           model,
           messages: chatMessagesFromTurns(turns),
         });
-        setChatTurns([...turns, { role: "assistant", text: reply, images: [], files: [] }]);
+        setChatTurns([
+          ...turns,
+          { role: "assistant", text: reply, images: [], files: [], costUsd: acceptChatCost(costUsd) },
+        ]);
         setPrompt("");
         setDocuments([]);
         setStaged((prev) => {

@@ -119,3 +119,20 @@ export function chatReplyText(data: Record<string, unknown>): string | null {
     .trim();
   return text || null;
 }
+
+/**
+ * The dollars Oxen already reported on this completion (`usage.cost`). Missing, non-USD, or
+ * unusable values stay null so the client does not invent a price.
+ */
+export function chatUsageCost(data: Record<string, unknown>): number | null {
+  const usage = data.usage;
+  if (!usage || typeof usage !== "object") return null;
+  const record = usage as { cost?: unknown; currency?: unknown };
+  const currency = typeof record.currency === "string" ? record.currency.trim().toUpperCase() : "";
+  if (currency && currency !== "USD") return null;
+  const raw = record.cost;
+  const value =
+    typeof raw === "number" ? raw : typeof raw === "string" && raw.trim() ? Number(raw.trim()) : Number.NaN;
+  if (!Number.isFinite(value) || value < 0) return null;
+  return value;
+}
