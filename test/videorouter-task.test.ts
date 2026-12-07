@@ -107,6 +107,29 @@ describe("the task in the request", () => {
     expect(videoRouterBody(parsed.job, {})).not.toHaveProperty("task_type");
   });
 
+  it("refuses extend with images or audio: the host rejects it minutes after queueing, though the estimate passes", () => {
+    // Live job 1b588ebf (2026-12-07): atlascloud/happywan, 1 video + 3 images + 2 audio →
+    // "InvalidParameter: extend only supports reference_video" after 21 minutes.
+    const withExtras = (extra: Record<string, unknown>) =>
+      providerJobFromBody(
+        {
+          mode: "reference-to-video",
+          model: "atlascloud/happywan",
+          prompt: "go on",
+          videos: ["https://studio.test/a.mp4"],
+          omni_reference_task_type: "extend",
+          ...extra,
+        },
+        { label: "VideoRouter", kinds: ["video"], maxCount: 4 },
+      );
+    const refused = { ok: false, message: "Extend video takes only the clip: remove the images and audio" };
+    expect(withExtras({ images: ["https://studio.test/face.png"] })).toEqual(refused);
+    expect(withExtras({ audios: ["https://studio.test/voice.mp3"] })).toEqual(refused);
+    expect(withExtras({}).ok).toBe(true);
+    // Edit was not refused for extras, so it keeps them.
+    expect(withExtras({ omni_reference_task_type: "edit", images: ["https://studio.test/face.png"] }).ok).toBe(true);
+  });
+
   it("refuses edit or extend without exactly one video, before anything is priced or sent", () => {
     expect(job("extend", [], "reference-to-video")).toEqual({
       ok: false,

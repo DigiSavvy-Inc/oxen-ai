@@ -103,6 +103,11 @@ export function providerJobFromBody(
       message: `${taskType === "edit" ? "Edit video" : "Extend video"} needs exactly one reference video`,
     };
   }
+  // The host refuses extend with any other reference ("extend only supports reference_video"), and
+  // only after the job has queued for minutes; the free estimate accepts it, so stop it here.
+  if (taskType === "extend" && (images.length > 0 || audios.length > 0 || startImageUrl)) {
+    return { ok: false, message: "Extend video takes only the clip: remove the images and audio" };
+  }
   const rawDuration = typeof body.duration === "string" ? Number(body.duration) : body.duration;
   const durationSecs =
     typeof rawDuration === "number" && Number.isFinite(rawDuration) && rawDuration > 0 ? rawDuration : undefined;

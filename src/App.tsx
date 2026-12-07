@@ -2386,7 +2386,15 @@ export default function App() {
       ? `${vrTask === "edit" ? "Edit video" : "Extend video"} needs exactly one reference video${
           videoCount > 1 ? `, and ${videoCount} are attached` : ""
         }. ${videoCount > 1 ? "Remove the others" : "Add the clip and mention it with @"}.`
-      : null;
+      : vrTask === "extend" && model && (imageCount > 0 || audioCount > 0)
+        ? // The host refuses extend with anything but the clip, minutes after queueing; the estimate passes it.
+          `Extend video takes only the clip. Remove the ${[
+            imageCount > 0 ? `${imageCount} image${imageCount === 1 ? "" : "s"}` : "",
+            audioCount > 0 ? `${audioCount} audio file${audioCount === 1 ? "" : "s"}` : "",
+          ]
+            .filter(Boolean)
+            .join(" and ")}, or set Task to Auto.`
+        : null;
   const generateBlock = unattachedMention
     ? `The prompt mentions ${unattachedMention}, which isn’t attached. Attach it in the references or take it out of the prompt.`
     : voiceBlock
