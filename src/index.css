@@ -4960,9 +4960,11 @@ button.history-expand-preview {
   color: var(--danger);
 }
 
+/* As many columns as fit, like the Library page grid: a wide Galleries page shows small tiles
+   instead of three huge ones, and the docked panel still fits about three. */
 .gallery-manage-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(auto-fill, minmax(min(180px, 100%), 1fr));
   gap: 8px;
 }
 
