@@ -19,6 +19,9 @@ export function ResultActions({
   onAddToGallery,
   onCreateGallery,
   onDelete,
+  attached = false,
+  attachSupported = false,
+  onAttach,
 }: {
   generation: Generation;
   variants: Generation[];
@@ -27,9 +30,16 @@ export function ResultActions({
   onCreateGallery: (name: string, items: HistoryGalleryItem[]) => Promise<HistoryGalleryNotice>;
   /** The result's one Delete control. The frame header keeps it only while there is no finished file. */
   onDelete?: (id: string, scope: DeleteScope) => void;
+  /** The shown output is already a reference on the composer. */
+  attached?: boolean;
+  /** The current model takes this kind of file as a reference. */
+  attachSupported?: boolean;
+  /** Add the shown output to the composer's references, as the Library does. */
+  onAttach?: (generation: Generation) => void;
 }) {
   if (generation.status !== "succeeded" || !generation.resultUrl) return null;
   const readyVariants = completedMedia(variants);
+  const kind = generation.mediaType === "video" ? "videos" : generation.mediaType === "audio" ? "audio" : "images";
 
   return (
     <div className="result-actions" role="group" aria-label="Result actions">
@@ -46,6 +56,23 @@ export function ResultActions({
         onAdd={onAddToGallery}
         onCreate={onCreateGallery}
       />
+      {onAttach ? (
+        <button
+          type="button"
+          className="result-action"
+          disabled={attached || !attachSupported}
+          title={
+            attached
+              ? "Already attached"
+              : attachSupported
+                ? "Attach as a reference"
+                : `This model doesn't accept ${kind}`
+          }
+          onClick={() => onAttach(generation)}
+        >
+          {attached ? "Attached" : "Attach"}
+        </button>
+      ) : null}
       <div className="result-actions-download">
         <DownloadButton
           label="Download"

@@ -3198,6 +3198,9 @@ button.history-expand-preview {
   box-shadow: var(--shadow);
   min-height: 240px;
   display: grid;
+  /* One column the frame's width. An auto column grew to a wide image's full-height width, so the
+     overflow cut off its sides instead of fitting the whole image. */
+  grid-template-columns: minmax(0, 1fr);
   place-items: center;
 }
 

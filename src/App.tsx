@@ -5039,6 +5039,12 @@ export default function App() {
                     onAddToGallery={addHistoryToGallery}
                     onCreateGallery={createHistoryGallery}
                     onDelete={(id, scope) => void deleteMedia([id], scope)}
+                    attached={attachedIds.has(selected.id)}
+                    attachSupported={(() => {
+                      const kind = kindFromMediaType(selected.mediaType);
+                      return kind ? capForKind(kind) > 0 : false;
+                    })()}
+                    onAttach={addLibraryItem}
                   />
                 ) : null}
                 <RunsGrid runs={sessionRuns} currentId={selected?.id ?? null} onSelect={setSelectedId} />
