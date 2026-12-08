@@ -76,6 +76,7 @@ import {
   type CreditBalance,
   type Generation,
   type LibraryMediaFilter,
+  type LibraryModelFacet,
   type GenerationMode,
   type ModelControls,
   type OxenModel,
@@ -521,7 +522,20 @@ export default function App() {
   const [libraryTagInput, setLibraryTagInput] = useState("");
   const [libraryTag, setLibraryTag] = useState("");
   const [libraryMedia, setLibraryMedia] = useState<LibraryMediaFilter>("");
+  const [libraryProvider, setLibraryProvider] = useState("");
+  const [libraryModel, setLibraryModel] = useState("");
+  const [libraryProviders, setLibraryProviders] = useState<string[]>([]);
+  const [libraryModels, setLibraryModels] = useState<LibraryModelFacet[]>([]);
   const [libraryError, setLibraryError] = useState<string | null>(null);
+
+  /** A provider change drops a model that provider never ran, so the two filters stay combinable. */
+  function chooseLibraryProvider(next: string) {
+    setLibraryProvider(next);
+    setLibraryModel((current) => {
+      if (!next || !current) return current;
+      return libraryModels.some((item) => item.provider === next && item.id === current) ? current : "";
+    });
+  }
   const [downloadingAll, setDownloadingAll] = useState(false);
   const [clearingFailed, setClearingFailed] = useState(false);
   const hydratedParamsUserId = useRef<string | null>(null);
@@ -711,12 +725,13 @@ export default function App() {
 
   const historyPageSize = settings?.historyPageSize ?? DEFAULT_HISTORY_PAGE_SIZE;
 
-  const libraryFilterKey = `${libraryTag}\0${libraryMedia}\0${historyPageSize}`;
+  const libraryFilterKey = `${libraryTag}\0${libraryMedia}\0${libraryProvider}\0${libraryModel}\0${historyPageSize}`;
 
   /**
-   * Reads Library page 1 (#116). New filters clear the grid first. After a delete or a run the loaded
-   * tiles stay when page 1 still starts the same way, and the list starts over when it does not.
-   * Whatever Library request was in flight is dropped, so only one is ever running.
+   * Reads Library page 1 (#116). A new tag, media type, provider, model, or page size clears the grid
+   * first. After a delete or a run the loaded tiles stay when page 1 still starts the same way, and
+   * the list starts over when it does not. Whatever Library request was in flight is dropped, so
+   * only one is ever running.
    */
   const refreshLibrary = useCallback(async () => {
     libraryRequest.current?.abort();
@@ -736,11 +751,15 @@ export default function App() {
         pageSize: historyPageSize,
         tag: libraryTag,
         media: libraryMedia,
+        provider: libraryProvider,
+        model: libraryModel,
       });
       if (libraryRequest.current !== controller) return;
       const total = data.total ?? data.generations.length;
       setLibraryFeed((feed) => feedWithFirstPage(feed, data.generations, total, historyPageSize));
       setLibraryTags(data.tags ?? []);
+      setLibraryProviders(data.providers ?? []);
+      setLibraryModels(data.models ?? []);
       setGenerations((prev) => mergeGenerations(prev, data.generations));
     } catch (err) {
       if (libraryRequest.current !== controller) return;
@@ -758,7 +777,7 @@ export default function App() {
         setLibraryLoading(false);
       }
     }
-  }, [historyPageSize, libraryFilterKey, libraryMedia, libraryTag]);
+  }, [historyPageSize, libraryFilterKey, libraryMedia, libraryModel, libraryProvider, libraryTag]);
 
   /** The next Library page, appended under the grid; skipped while any Library request is running. */
   const loadMoreLibrary = useCallback(async () => {
@@ -776,9 +795,13 @@ export default function App() {
         pageSize: historyPageSize,
         tag: libraryTag,
         media: libraryMedia,
+        provider: libraryProvider,
+        model: libraryModel,
       });
       if (libraryRequest.current !== controller) return;
       setLibraryFeed((feed) => feedWithPage(feed, page, data.generations, data.total ?? feed.total));
+      if (data.providers) setLibraryProviders(data.providers);
+      if (data.models) setLibraryModels(data.models);
       setGenerations((prev) => mergeGenerations(prev, data.generations));
     } catch {
       if (libraryRequest.current !== controller) return;
@@ -790,7 +813,7 @@ export default function App() {
         setLibraryMoreLoading(false);
       }
     }
-  }, [historyPageSize, libraryFeed, libraryMedia, libraryTag]);
+  }, [historyPageSize, libraryFeed, libraryMedia, libraryModel, libraryProvider, libraryTag]);
 
   async function replaceProfileMedia() {
     const [active, library, galleries, projectList, slotList] = await Promise.all([
@@ -810,7 +833,7 @@ export default function App() {
     setGenerations(merged);
     libraryRequest.current?.abort();
     libraryRequest.current = null;
-    libraryFeedKey.current = `\0\0${historyPageSize}`;
+    libraryFeedKey.current = `\0\0\0\0${historyPageSize}`;
     setLibraryFeed(
       feedWithPage(EMPTY_LIBRARY_FEED, 1, library.generations, library.total ?? library.generations.length),
     );
@@ -818,9 +841,13 @@ export default function App() {
     setLibraryMoreLoading(false);
     setLibraryMoreError(false);
     setLibraryTags(library.tags ?? []);
+    setLibraryProviders(library.providers ?? []);
+    setLibraryModels(library.models ?? []);
     setLibraryTag("");
     setLibraryTagInput("");
     setLibraryMedia("");
+    setLibraryProvider("");
+    setLibraryModel("");
     setGallerySummaries(galleries.galleries);
     setProjectSummaries(projectList.projects);
     setLooks(projectList.looks);
@@ -1342,7 +1369,7 @@ export default function App() {
 
   useEffect(() => {
     if (!user || !libraryOpen) return;
-    // Opening the Library, or a new tag, media type, or page size, reads page 1 again.
+    // Opening the Library, or a new tag, media type, provider, model, or page size, reads page 1 again.
     void refreshLibrary();
     return () => {
       libraryRequest.current?.abort();
@@ -4926,6 +4953,12 @@ export default function App() {
         onTagInput={setLibraryTagInput}
         media={libraryMedia}
         onMedia={setLibraryMedia}
+        providerFilter={libraryProvider}
+        onProviderFilter={chooseLibraryProvider}
+        modelFilter={libraryModel}
+        onModelFilter={setLibraryModel}
+        providerChoices={libraryProviders}
+        modelChoices={libraryModels}
         hasMore={libraryHasMore(libraryFeed, historyPageSize)}
         loadingMore={libraryMoreLoading}
         loadMoreFailed={libraryMoreError}

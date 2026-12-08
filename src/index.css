@@ -4259,6 +4259,30 @@ button.history-expand-preview {
   padding: 4px 8px;
 }
 
+.history-facets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+
+.history-facet-select {
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-muted);
+  border-radius: 8px;
+  padding: 4px 8px;
+  font-size: 12px;
+  max-width: 220px;
+  min-width: 0;
+}
+
+.history-facet-select.is-set {
+  background: var(--accent-soft);
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+
 .history-bulk {
   display: flex;
   flex-wrap: wrap;
@@ -10433,6 +10457,16 @@ select.attach-role {
 
   .sidebar.is-page .sidebar-header-actions .ghost-btn,
   .sidebar.is-page .history-kind .ghost-btn {
+    min-height: 44px;
+  }
+
+  .sidebar.is-page .history-facets {
+    width: 100%;
+  }
+
+  .sidebar.is-page .history-facet-select {
+    flex: 1 1 140px;
+    max-width: none;
     min-height: 44px;
   }
 

@@ -154,6 +154,12 @@ export type InstanceBranding = {
 
 export type LibraryMediaFilter = "" | "image" | "video" | "audio";
 
+/** A model already stored on this user's generations, with the provider that ran it. */
+export type LibraryModelFacet = {
+  provider: string;
+  id: string;
+};
+
 export type Generation = {
   id: string;
   /** The remote job id for every provider. */
@@ -706,6 +712,10 @@ export const api = {
       pageSize?: number;
       tag?: string;
       media?: LibraryMediaFilter;
+      /** Empty or omitted means every provider. */
+      provider?: string;
+      /** Empty or omitted means every model. The stored model id. */
+      model?: string;
     },
   ) => {
     const params = new URLSearchParams({ scope });
@@ -714,6 +724,8 @@ export const api = {
       if (options?.pageSize) params.set("pageSize", String(options.pageSize));
       if (options?.tag) params.set("tag", options.tag);
       if (options?.media) params.set("media", options.media);
+      if (options?.provider) params.set("provider", options.provider);
+      if (options?.model) params.set("model", options.model);
     }
     return fetch(`/api/generations?${params}`, { signal: options?.signal }).then((r) =>
       parseJson<{
@@ -722,6 +734,8 @@ export const api = {
         pageSize?: number;
         total?: number;
         tags?: string[];
+        providers?: string[];
+        models?: LibraryModelFacet[];
       }>(r),
     );
   },

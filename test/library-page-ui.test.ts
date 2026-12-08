@@ -146,10 +146,49 @@ describe("the Library page", () => {
     expect(html).toMatch(/<h2 class="history-tile-day">Today<\/h2>/);
     expect(html).not.toContain("history-day-head");
     expect(html).toContain("DETAIL");
-    // No Project or Model filters: those need worker changes.
-    expect(html).not.toMatch(/aria-label="(Project|Model)"/);
+    // Provider and model come from this library's rows. With none yet, the lists stay empty.
+    expect(html).toContain('aria-label="Provider"');
+    expect(html).toContain('aria-label="Model"');
+    expect(html).toContain(">All providers<");
+    expect(html).toContain(">All models<");
+    expect(html).not.toContain("VideoRouter");
+    expect(html).not.toMatch(/aria-label="Project"/);
     // Nothing attached yet, so no way back is offered.
     expect(html).not.toContain("Back to Create");
+  });
+
+  it("offers only the providers and models already in the library, and narrows models to the provider", () => {
+    const html = renderToStaticMarkup(
+      createElement(Sidebar, {
+        ...base,
+        providerChoices: ["videorouter", "oxen"],
+        modelChoices: [
+          { provider: "oxen", id: "flux-pro" },
+          { provider: "videorouter", id: "kling-3" },
+        ],
+        providerFilter: "videorouter",
+        modelFilter: "kling-3",
+      }),
+    );
+    expect(html).toContain(">Oxen<");
+    expect(html).toContain(">VideoRouter<");
+    expect(html).toContain('value="videorouter" selected=""');
+    expect(html).toContain(">Kling 3<");
+    expect(html).toContain('value="kling-3" selected=""');
+    expect(html).not.toContain("Flux Pro");
+    const open = renderToStaticMarkup(
+      createElement(Sidebar, {
+        ...base,
+        providerChoices: ["oxen"],
+        modelChoices: [
+          { provider: "oxen", id: "flux-pro" },
+          { provider: "videorouter", id: "kling-3" },
+        ],
+      }),
+    );
+    expect(open).toContain(">Flux Pro<");
+    expect(open).toContain(">Kling 3<");
+    expect(open).not.toContain(">VideoRouter<");
   });
 
   it("says where Attach went and leads back to Create", () => {

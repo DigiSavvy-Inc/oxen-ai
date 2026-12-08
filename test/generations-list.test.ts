@@ -63,11 +63,53 @@ describe("GET /api/generations", () => {
       pageSize: 36,
       total: 0,
       tags: [],
+      providers: [],
+      models: [],
     });
-    const listQuery = sql.find((query) => query.includes("LIMIT ?"));
+    const listQuery = sql.find((query) => query.includes("OFFSET ?"));
     expect(listQuery).toBeTruthy();
     expect(listQuery).not.toContain("LIMIT 100");
     expect(listQuery).not.toContain("status NOT IN");
+    expect(listQuery).toContain("model = ?");
+    expect(sql.some((query) => query.includes("GROUP BY 1, model"))).toBe(true);
+  });
+
+  it("lists the library when the provider column is missing", async () => {
+    let sawOxenOnly = false;
+    const env = createEnv({
+      DB: {
+        prepare(sql: string) {
+          if (sql.includes("CASE WHEN provider")) {
+            throw new Error("no such column: provider");
+          }
+          if (sql.includes("FROM generations") && sql.includes("'oxen' AS provider")) sawOxenOnly = true;
+          return {
+            bind(...args: unknown[]) {
+              return {
+                async first() {
+                  if (sql.includes("FROM sessions") && args[0] === TEST_SESSION_ID) return TEST_USER;
+                  return null;
+                },
+                async all() {
+                  return { results: [] };
+                },
+                async run() {
+                  return { success: true };
+                },
+              };
+            },
+          };
+        },
+      } as unknown as D1Database,
+    });
+    const res = await app.request(
+      "https://studio.digisavvy.dev/api/generations?scope=library&provider=videorouter&model=kling-3",
+      { headers: { Cookie: cookieHeader() } },
+      env,
+    );
+    expect(res.status).toBe(200);
+    expect(sawOxenOnly).toBe(true);
+    expect(await res.json()).toMatchObject({ generations: [], providers: [], models: [] });
   });
 
   it("returns the library while a missing result is still downloading", async () => {

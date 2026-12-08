@@ -299,7 +299,15 @@ import {
   type ProviderRequestBody,
 } from "./providers/job";
 import { multiplyQuote, VIDEOROUTER_KEY_PREFIX } from "./providers/videorouter";
-import { libraryCountSql, libraryListSql, parseLibraryPage, userTagsSql } from "./library-page";
+import {
+  libraryCountSql,
+  libraryFacetsFromRows,
+  libraryFacetsSql,
+  libraryListSql,
+  parseLibraryPage,
+  userTagsSql,
+  type LibraryFacetModel,
+} from "./library-page";
 import { getStudioSettings, saveStudioSettings } from "./user-settings";
 import { reserveUploadBytes } from "./upload-quota";
 import {
@@ -3908,7 +3916,14 @@ app.get("/api/generations", async (c) => {
   }
   const keyFor = providerKeyResolver(c.env.DB, user, c.env.ENCRYPTION_KEY);
   const profileId = await requestProfile(c, user);
-  let pageMeta: { page: number; pageSize: number; total: number; tags: string[] } | null = null;
+  let pageMeta: {
+    page: number;
+    pageSize: number;
+    total: number;
+    tags: string[];
+    providers: string[];
+    models: LibraryFacetModel[];
+  } | null = null;
   let rows: { results?: GenerationRow[] };
   if (scope === "library") {
     const query = parseLibraryPage(
@@ -3916,16 +3931,18 @@ app.get("/api/generations", async (c) => {
       c.req.query("pageSize"),
       c.req.query("tag"),
       c.req.query("media"),
+      c.req.query("provider"),
+      c.req.query("model"),
     );
-    const count = libraryCountSql(user.id, query, profileId);
-    const totalRow = await c.env.DB.prepare(count.sql).bind(...count.binds).first<{ total: number }>();
-    const list = libraryListSql(user.id, query, profileId);
-    rows = await c.env.DB.prepare(list.sql).bind(...list.binds).all<GenerationRow>();
+    const listed = await readLibraryPage(c.env.DB, user.id, query, profileId);
+    rows = listed.rows;
     pageMeta = {
       page: query.page,
       pageSize: query.pageSize,
-      total: Number(totalRow?.total ?? 0),
+      total: listed.total,
       tags: await listLibraryTags(c.env, user.id),
+      providers: listed.facets.providers,
+      models: listed.facets.models,
     };
   } else if (scope === "active") {
     const binds = profileId ? [user.id, profileId] : [user.id];
@@ -3960,6 +3977,56 @@ app.get("/api/generations", async (c) => {
   if (pageMeta) return c.json({ generations, ...pageMeta });
   return c.json({ generations });
 });
+
+/**
+ * Library page, count, and the provider/model pairs already stored for this user.
+ * Before migration 0035 there is no provider column; the read is retried without it, and every
+ * row counts as Oxen.
+ */
+async function readLibraryPage(
+  db: D1Database,
+  userId: string,
+  query: ReturnType<typeof parseLibraryPage>,
+  profileId: string | null,
+): Promise<{
+  total: number;
+  rows: { results?: GenerationRow[] };
+  facets: { providers: string[]; models: LibraryFacetModel[] };
+}> {
+  try {
+    return await queryLibraryPage(db, userId, query, profileId, true);
+  } catch (err) {
+    if (!isMissingProviderSchema(err)) throw err;
+    return await queryLibraryPage(db, userId, query, profileId, false);
+  }
+}
+
+async function queryLibraryPage(
+  db: D1Database,
+  userId: string,
+  query: ReturnType<typeof parseLibraryPage>,
+  profileId: string | null,
+  providerColumn: boolean,
+): Promise<{
+  total: number;
+  rows: { results?: GenerationRow[] };
+  facets: { providers: string[]; models: LibraryFacetModel[] };
+}> {
+  const count = libraryCountSql(userId, query, profileId, providerColumn);
+  const totalRow = await db.prepare(count.sql).bind(...count.binds).first<{ total: number }>();
+  const list = libraryListSql(userId, query, profileId, providerColumn);
+  const rows = await db.prepare(list.sql).bind(...list.binds).all<GenerationRow>();
+  const facets = libraryFacetsSql(userId, profileId, providerColumn);
+  const facetRows = await db
+    .prepare(facets.sql)
+    .bind(...facets.binds)
+    .all<{ provider: string | null; model: string | null }>();
+  return {
+    total: Number(totalRow?.total ?? 0),
+    rows,
+    facets: libraryFacetsFromRows(facetRows.results ?? []),
+  };
+}
 
 async function listLibraryTags(env: Env, userId: string): Promise<string[]> {
   try {

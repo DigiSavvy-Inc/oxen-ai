@@ -19,7 +19,7 @@ import {
   isUnfinishedGeneration,
   type GenerationBatch,
 } from "../lib/batches";
-import type { GallerySummary, Generation, LibraryMediaFilter, ProjectSummary } from "../lib/api";
+import type { GallerySummary, Generation, LibraryMediaFilter, LibraryModelFacet, ProjectSummary } from "../lib/api";
 import {
   completedMedia,
   downloadAllMedia,
@@ -66,7 +66,8 @@ import { ExpandCorners, FullSizeMedia, type FitSlide } from "./FullSizeMedia";
 import { Loader } from "./Loader";
 import { PanelPlaceSwitch } from "./PanelPlace";
 import { ModelName } from "./ModeIcon";
-import { elsewhereLabel, generationProviderText } from "../lib/providers";
+import { jobModelLabel } from "../lib/project-jobs";
+import { elsewhereLabel, generationProviderText, providerDisplayLabel } from "../lib/providers";
 import { videoImagePoster } from "../lib/video-still";
 import { togglePlayback } from "../lib/enlarged-video";
 import { EnlargedVideo, VideoPlayMark } from "./EnlargedVideo";
@@ -273,13 +274,55 @@ function emptyLibraryMessage(
   appliedTag: string,
   media: LibraryMediaFilter,
   loadError?: string | null,
+  provider?: string,
+  model?: string,
 ): string {
   if (loadError) return loadError;
   const kind = media ? mediaFilterLabel(media) : "";
+  const facet = Boolean(provider || model);
   if (appliedTag.trim() && kind) return `No ${kind} with that tag.`;
-  if (kind) return `No ${kind} yet.`;
   if (appliedTag.trim()) return "No media with that tag.";
+  if (kind && facet) return `No ${kind} for that filter.`;
+  if (facet) return "Nothing matches that filter.";
+  if (kind) return `No ${kind} yet.`;
   return "No generations yet. Write a prompt and hit Generate — jobs run through Oxen's async queue.";
+}
+
+function withCurrentOption(options: { value: string; label: string }[], current: string): { value: string; label: string }[] {
+  if (!current || options.some((option) => option.value === current)) return options;
+  return [{ value: current, label: current }, ...options];
+}
+
+/** Provider names from the user's own runs. Empty selection stays "All providers". */
+function providerSelectOptions(ids: readonly string[], current: string): { value: string; label: string }[] {
+  const values = !current || ids.includes(current) ? ids : [current, ...ids];
+  return [...values]
+    .map((id) => ({ value: id, label: providerDisplayLabel(id) }))
+    .sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: "base" }));
+}
+
+/**
+ * Model names from the user's own runs. With a provider selected, only that provider's models.
+ * The same stored id is one option. Two ids that prettify the same way keep the id on the label.
+ */
+function modelSelectOptions(
+  models: readonly LibraryModelFacet[],
+  provider: string,
+  current: string,
+): { value: string; label: string }[] {
+  const rows = models.filter((item) => !provider || item.provider === provider);
+  const byId = new Map<string, string>();
+  for (const item of rows) {
+    if (!byId.has(item.id)) byId.set(item.id, jobModelLabel(item.id));
+  }
+  const counts = new Map<string, number>();
+  for (const label of byId.values()) counts.set(label, (counts.get(label) ?? 0) + 1);
+  const options = [...byId.entries()].map(([id, label]) => ({
+    value: id,
+    label: (counts.get(label) ?? 0) > 1 ? `${label} · ${id}` : label,
+  }));
+  options.sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: "base" }));
+  return withCurrentOption(options, current);
 }
 
 export function Sidebar({
@@ -295,6 +338,12 @@ export function Sidebar({
   onTagInput,
   media = "",
   onMedia,
+  providerFilter = "",
+  onProviderFilter,
+  modelFilter = "",
+  onModelFilter,
+  providerChoices = [],
+  modelChoices = [],
   hasMore = false,
   loadingMore = false,
   loadMoreFailed = false,
@@ -384,6 +433,14 @@ export function Sidebar({
   onTagInput: (value: string) => void;
   media?: LibraryMediaFilter;
   onMedia?: (value: LibraryMediaFilter) => void;
+  /** Empty means every provider. Options are the providers already in this library. */
+  providerFilter?: string;
+  onProviderFilter?: (value: string) => void;
+  /** Empty means every model. The value is a stored model id. */
+  modelFilter?: string;
+  onModelFilter?: (value: string) => void;
+  providerChoices?: readonly string[];
+  modelChoices?: readonly LibraryModelFacet[];
   /** More Library pages wait on the server; the grid asks for the next as its end comes near (#116). */
   hasMore?: boolean;
   loadingMore?: boolean;
@@ -477,7 +534,7 @@ export function Sidebar({
   builderShown?: boolean;
   onBuilderToggle?: () => void;
 }) {
-  const pagingKey = `${appliedTag}\0${media}`;
+  const pagingKey = `${appliedTag}\0${media}\0${providerFilter}\0${modelFilter}`;
   const galleriesPage = pane === "galleries";
   /** Create gallery picks from past work, so the Galleries page shows that grid while it is open (#117). */
   const galleriesOpen = galleriesPage && !createGalleryOpen;
@@ -1358,6 +1415,34 @@ export function Sidebar({
             </button>
           ) : null}
         </div>
+        <div className="history-facets">
+          <select
+            className={`history-facet-select${providerFilter ? " is-set" : ""}`}
+            aria-label="Provider"
+            value={providerFilter}
+            onChange={(event) => onProviderFilter?.(event.target.value)}
+          >
+            <option value="">All providers</option>
+            {providerSelectOptions(providerChoices, providerFilter).map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+          <select
+            className={`history-facet-select${modelFilter ? " is-set" : ""}`}
+            aria-label="Model"
+            value={modelFilter}
+            onChange={(event) => onModelFilter?.(event.target.value)}
+          >
+            <option value="">All models</option>
+            {modelSelectOptions(modelChoices, providerFilter, modelFilter).map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </div>
         <input
           className="tag-filter-input"
           value={tagInput}
@@ -1463,7 +1548,7 @@ export function Sidebar({
           ) : batches.length === 0 ? (
             <div className="history-grid">
               <div className="history-empty">
-                {emptyLibraryMessage(appliedTag, media, loadError)}
+                {emptyLibraryMessage(appliedTag, media, loadError, providerFilter, modelFilter)}
               </div>
             </div>
           ) : (
