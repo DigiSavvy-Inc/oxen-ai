@@ -1,5 +1,6 @@
 import {
   Fragment,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -32,6 +33,7 @@ import {
   type GalleryExpandAction,
   type GalleryExpandState,
 } from "../lib/gallery-expand";
+import { historyNeighbor, historyStageOrder } from "../lib/history-stage-nav";
 import type { GalleryDraftItem } from "../lib/gallery-draft";
 import {
   historyItemForGallery,
@@ -662,15 +664,62 @@ export function Sidebar({
     suppressHistoryClick.current = false;
   }
 
-  function commit(action: GalleryExpandAction) {
-    const base = expandKeyRef.current === pagingKey ? expandRef.current : CLOSED_EXPAND;
-    const next = galleryExpandTransition(base, action);
-    expandKeyRef.current = pagingKey;
-    expandRef.current = next;
-    setExpandKey(pagingKey);
-    setExpand(next);
-    if (next.peek !== undefined) onSelect(next.peek);
-  }
+  const commit = useCallback(
+    (action: GalleryExpandAction) => {
+      const base = expandKeyRef.current === pagingKey ? expandRef.current : CLOSED_EXPAND;
+      const next = galleryExpandTransition(base, action);
+      expandKeyRef.current = pagingKey;
+      expandRef.current = next;
+      setExpandKey(pagingKey);
+      setExpand(next);
+      if (next.peek !== undefined) onSelect(next.peek);
+    },
+    [pagingKey, onSelect],
+  );
+
+  const stageOrder = useMemo(() => historyStageOrder(batches), [batches]);
+  const stageNeighbor = historyNeighbor(stageOrder, expandVisible.previewId);
+
+  /** The previous or next output in the continuous history. Instant: the stage swaps, it does not slide. */
+  const goStageNeighbor = useCallback(
+    (delta: -1 | 1): boolean => {
+      const currentId = expandRef.current.previewId;
+      const neighbor = historyNeighbor(stageOrder, currentId);
+      const target = delta < 0 ? neighbor.prev : neighbor.next;
+      if (!target) return false;
+      const item = batches.flatMap((batch) => batch.items).find((entry) => entry.id === target.itemId);
+      const keepFit = expandRef.current.fitOpen && canOpenFit(item);
+      commit({
+        type: "step",
+        batchId: target.batchId,
+        openId: target.itemId,
+        fitOpen: keepFit,
+      });
+      return true;
+    },
+    [stageOrder, batches, commit],
+  );
+
+  useEffect(() => {
+    if (!expandVisible.expandedId || expandVisible.fitOpen) return;
+    function onKey(event: globalThis.KeyboardEvent) {
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+      const keyTarget = event.target;
+      if (
+        keyTarget instanceof Element &&
+        keyTarget.closest("input, textarea, select, [contenteditable='true'], .video-player-bar")
+      ) {
+        return;
+      }
+      const delta = event.key === "ArrowLeft" ? -1 : 1;
+      if (!goStageNeighbor(delta)) return;
+      event.preventDefault();
+      event.stopPropagation();
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [expandVisible.expandedId, expandVisible.fitOpen, goStageNeighbor]);
 
   /** Ticks a tile: with Shift the range from the anchor, otherwise this tile alone. */
   function tickTile(batchId: string, shift: boolean) {
@@ -823,6 +872,8 @@ export function Sidebar({
     const readyInGroup = completedMedia(openBatch.items);
     const canFit = canOpenFit(preview);
     const fill = stageFillUrl(preview);
+    const batchSlides = fitSlides(openBatch.items);
+    const groupCycle = batchSlides.length > 1;
     return (
       <div className="history-row-detail" ref={expandedTileRef} key={`${openBatch.id}-detail`}>
         <div className="history-expand">
@@ -974,6 +1025,34 @@ export function Sidebar({
               />
             </label>
             {canFit && preview.mediaType !== "video" ? <ExpandCorners /> : null}
+            {!expandVisible.fitOpen && stageNeighbor.prev ? (
+              <button
+                type="button"
+                className="icon-btn history-stage-nav is-prev"
+                aria-label="Previous"
+                onClick={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  goStageNeighbor(-1);
+                }}
+              >
+                ‹
+              </button>
+            ) : null}
+            {!expandVisible.fitOpen && stageNeighbor.next ? (
+              <button
+                type="button"
+                className="icon-btn history-stage-nav is-next"
+                aria-label="Next"
+                onClick={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  goStageNeighbor(1);
+                }}
+              >
+                ›
+              </button>
+            ) : null}
           </div>
           {openBatch.items.length > 1 ? (
             <div className="history-expand-versions" role="list" aria-label="Versions">
@@ -1041,9 +1120,12 @@ export function Sidebar({
             <FullSizeMedia
               src={preview.resultUrl}
               alt={preview.prompt || "Library item"}
-              slides={fitSlides(openBatch.items)}
+              slides={batchSlides}
               activeId={preview.id}
-              onSlide={(id) => commit({ type: "version", versionId: id })}
+              onSlide={groupCycle ? (id) => commit({ type: "version", versionId: id }) : undefined}
+              onNeighbor={groupCycle ? undefined : (delta) => goStageNeighbor(delta)}
+              neighborPrev={groupCycle ? false : Boolean(stageNeighbor.prev)}
+              neighborNext={groupCycle ? false : Boolean(stageNeighbor.next)}
               onClose={() => commit({ type: "close-fit" })}
             />
           ) : null}

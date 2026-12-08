@@ -989,6 +989,22 @@ describe("in-gallery version expand", () => {
     expect(
       galleryExpandTransition(fitted, { type: "close-fit" }),
     ).toMatchObject({ fitOpen: false, expandedId: "set", previewId: "b" });
+    const stepped = galleryExpandTransition(
+      { expandedId: "solo", previewId: "solo-1", fitOpen: false },
+      { type: "step", batchId: "next-set", openId: "n1", fitOpen: false },
+    );
+    expect(stepped).toMatchObject({
+      expandedId: "next-set",
+      previewId: "n1",
+      fitOpen: false,
+      peek: "n1",
+    });
+    expect(
+      galleryExpandTransition(
+        { expandedId: "solo", previewId: "solo-1", fitOpen: true },
+        { type: "step", batchId: "next-set", openId: "n1", fitOpen: true },
+      ).fitOpen,
+    ).toBe(true);
   });
 
   it("renders the expand inside the library scroller, not the open gallery", () => {

@@ -8,7 +8,8 @@ export type GalleryExpandAction =
   | { type: "tile"; batchId: string; count: number; openId: string; mediaType?: string | null }
   | { type: "version"; versionId: string }
   | { type: "preview" }
-  | { type: "close-fit" };
+  | { type: "close-fit" }
+  | { type: "step"; batchId: string; openId: string; fitOpen: boolean };
 
 /** `peek: undefined` leaves the attach peek alone. A tile always expands in the gallery. */
 export type GalleryExpandTransition = GalleryExpandState & {
@@ -51,6 +52,13 @@ export function galleryExpandTransition(
     }
     case "close-fit":
       return { ...state, fitOpen: false, peek: undefined };
+    case "step":
+      return {
+        expandedId: action.batchId,
+        previewId: action.openId,
+        fitOpen: action.fitOpen,
+        peek: action.openId,
+      };
     default: {
       const unreachable: never = action;
       return unreachable;

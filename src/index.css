@@ -3545,6 +3545,32 @@ button.history-expand-preview {
   right: 16px;
 }
 
+/* Same round arrows as the lightbox, sitting on the opened history stage. */
+.history-stage-nav {
+  position: absolute;
+  top: 50%;
+  z-index: 5;
+  width: 36px;
+  height: 36px;
+  margin-top: -18px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--neutral-1);
+  color: var(--text);
+  font-size: 22px;
+  line-height: 1;
+  box-shadow: var(--shadow);
+  cursor: pointer;
+}
+
+.history-stage-nav.is-prev {
+  left: 12px;
+}
+
+.history-stage-nav.is-next {
+  right: 12px;
+}
+
 .media-actions {
   position: absolute;
   top: 10px;

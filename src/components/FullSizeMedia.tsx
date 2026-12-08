@@ -82,6 +82,9 @@ export function FullSizeMedia({
   slides = [],
   activeId,
   onSlide,
+  onNeighbor,
+  neighborPrev = false,
+  neighborNext = false,
   mediaType,
   autoPlay = false,
 }: {
@@ -91,6 +94,10 @@ export function FullSizeMedia({
   slides?: FitSlide[];
   activeId?: string;
   onSlide?: (id: string) => void;
+  /** Step to an item outside this set. The arrows then walk that sequence instead of wrapping. */
+  onNeighbor?: (delta: -1 | 1) => void;
+  neighborPrev?: boolean;
+  neighborNext?: boolean;
   mediaType?: FitMediaKind;
   autoPlay?: boolean;
 }) {
@@ -108,16 +115,26 @@ export function FullSizeMedia({
   const kind = fitMediaKind(active?.mediaType ?? mediaType);
   const poster = active?.poster ?? null;
   const slideKey = active?.id ?? src;
-  const canCycle = !actualSize && slides.length > 1 && Boolean(onSlide);
+  const slideCycle = !actualSize && slides.length > 1 && Boolean(onSlide) && !onNeighbor;
+  const canPrev = slideCycle || (!actualSize && Boolean(onNeighbor) && neighborPrev);
+  const canNext = slideCycle || (!actualSize && Boolean(onNeighbor) && neighborNext);
+  const canCycle = canPrev || canNext;
   const current: FitSlide = active ?? { id: slideKey, src, alt, mediaType: kind, poster };
 
   const step = useCallback(
     (delta: number) => {
+      if (onNeighbor) {
+        if (delta < 0 && !neighborPrev) return;
+        if (delta > 0 && !neighborNext) return;
+        if (delta === 0) return;
+        onNeighbor(delta < 0 ? -1 : 1);
+        return;
+      }
       if (!canCycle || !onSlide || delta === 0) return;
       const upcoming = slideAt(slides, activeId, delta);
       if (upcoming) onSlide(upcoming.id);
     },
-    [canCycle, slides, activeId, onSlide],
+    [canCycle, slides, activeId, onSlide, onNeighbor, neighborPrev, neighborNext],
   );
   const stepRef = useRef(step);
   useEffect(() => {
@@ -137,13 +154,15 @@ export function FullSizeMedia({
       const keyTarget = event.target;
       if (keyTarget instanceof Element && keyTarget.closest(".video-player-bar")) return;
       if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+      if (event.key === "ArrowLeft" && !canPrev) return;
+      if (event.key === "ArrowRight" && !canNext) return;
       event.preventDefault();
       event.stopPropagation();
       stepRef.current(event.key === "ArrowLeft" ? -1 : 1);
     }
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [onClose, canCycle]);
+  }, [onClose, canCycle, canPrev, canNext]);
 
   useEffect(() => {
     const node = backdropRef.current;
@@ -300,7 +319,7 @@ export function FullSizeMedia({
       <button type="button" className="icon-btn fullsize-close" aria-label="Close" onClick={onClose}>
         ×
       </button>
-      {canCycle ? (
+      {canPrev ? (
         <button
           type="button"
           className="icon-btn fullsize-nav is-prev"
@@ -313,7 +332,7 @@ export function FullSizeMedia({
           ‹
         </button>
       ) : null}
-      {canCycle ? (
+      {canNext ? (
         <button
           type="button"
           className="icon-btn fullsize-nav is-next"
