@@ -17,11 +17,15 @@ export function modelLabel(model: NamedModel): string {
 export function filterModels<T extends NamedModel>(models: T[], query: string): T[] {
   const needle = query.trim().toLowerCase();
   if (!needle) return models;
+  // Ids spell versions with hyphens and dots ("flux-3.1-video", "seedance-2-5"), so "flux 3.1"
+  // and "seedance 2.5" also match once spaces and separators are dropped from both sides.
+  const compact = (value: string) => value.replace(/[\s\-_./]+/g, "");
+  const compactNeedle = compact(needle);
   return models.filter((model) => {
     const haystack = [model.id, model.display_name ?? "", model.description ?? ""]
       .join("\n")
       .toLowerCase();
-    return haystack.includes(needle);
+    return haystack.includes(needle) || (compactNeedle !== "" && compact(haystack).includes(compactNeedle));
   });
 }
 
