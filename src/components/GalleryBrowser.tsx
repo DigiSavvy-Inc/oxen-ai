@@ -16,6 +16,7 @@ import { CollectionSections, MoveToCollection, type MoveOrder } from "./Collecti
 import { elsewhereLabel } from "../lib/providers";
 import { DeleteMenu } from "./DeleteMenu";
 import { FullSizeMedia } from "./FullSizeMedia";
+import { GalleryPickMenu } from "./GalleryPickMenu";
 import { Loader } from "./Loader";
 import { GalleryMentionFields } from "./GalleryMentionFields";
 import { GalleryRoleSelect } from "./GalleryRoleSelect";
@@ -166,22 +167,21 @@ export function GalleryBrowser(props: Props) {
       <div className="gallery-browser" aria-label="Galleries">
         {props.status ? <p className="gallery-status">{props.status}</p> : null}
         <div className="gallery-list-import">
-          <select
-            className="field"
-            aria-label="Gallery to import into"
+          <GalleryPickMenu
+            label="Gallery to import into"
+            emptyLabel="Choose a gallery"
             value={importValue}
-            onChange={(event) => setImportTarget(event.target.value)}
-          >
-            <option value="">Choose a gallery</option>
-            <option value={GALLERY_IMPORT_NEW}>New gallery</option>
-            {props.summaries.map((gallery) => (
-              <option key={gallery.id} value={gallery.id}>
-                {gallery.count == null
-                  ? gallery.name
-                  : `${gallery.name}, ${gallery.count} ${gallery.count === 1 ? "item" : "items"}`}
-              </option>
-            ))}
-          </select>
+            pinned={[{ value: GALLERY_IMPORT_NEW, name: "New gallery" }]}
+            options={props.summaries.map((gallery) => ({
+              value: gallery.id,
+              name: gallery.name,
+              detail:
+                gallery.count == null
+                  ? undefined
+                  : `${gallery.count} ${gallery.count === 1 ? "item" : "items"}`,
+            }))}
+            onChange={setImportTarget}
+          />
           {creatingImport ? (
             <input
               className="field gallery-import-name"
@@ -503,20 +503,14 @@ export function GalleryBrowser(props: Props) {
           >
             {deleting ? "Deleting…" : "Delete"}
           </DeleteMenu>
-          <select
-            className="field"
-            aria-label="Destination gallery"
+          <GalleryPickMenu
+            label="Destination gallery"
+            emptyLabel="Choose a gallery"
             value={destination}
-            onChange={(event) => setDestination(event.target.value)}
-          >
-            <option value="">Choose a gallery</option>
-            {others.map((gallery) => (
-              <option key={gallery.id} value={gallery.id}>
-                {gallery.name}
-              </option>
-            ))}
-            <option value="new">New gallery</option>
-          </select>
+            options={others.map((gallery) => ({ value: gallery.id, name: gallery.name }))}
+            pinned={[{ value: "new", name: "New gallery" }]}
+            onChange={setDestination}
+          />
           {destination === "new" ? (
             <input
               className="field"

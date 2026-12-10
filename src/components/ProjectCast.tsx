@@ -8,9 +8,11 @@ import {
   type CastSelection,
 } from "../lib/cast";
 import { filesFromList } from "../lib/files";
+import { NAME_FILTER_EMPTY, nameMatches } from "../lib/name-filter";
 import type { MediaRole } from "../../worker/schema";
 import { GalleryRoleSelect } from "./GalleryRoleSelect";
 import { GalleryThumb } from "./GalleryThumb";
+import { NameFilterField } from "./NameFilterField";
 
 type Props = {
   entries: CastEntry[];
@@ -42,12 +44,14 @@ function entryItems(items: CastItem[], entryId: string): CastItem[] {
 export function ProjectCast(props: Props) {
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [picking, setPicking] = useState(false);
+  const [galleryFind, setGalleryFind] = useState("");
   const [budgetDraft, setBudgetDraft] = useState<string | null>(null);
   const attachedIds = new Set(props.selection.attached.map((item) => item.id));
   const skippedIds = new Set(props.selection.skipped.map((item) => item.id));
   const unassigned = props.galleries.filter(
     (gallery) => !props.entries.some((entry) => entry.type === "gallery" && entry.id === gallery.id),
   );
+  const listedGalleries = unassigned.filter((gallery) => nameMatches(gallery.name, galleryFind));
   const capLine = props.modelCaps
     ? (["image", "video", "audio"] as const)
         .filter((kind) => props.modelCaps![kind] > 0)
@@ -263,7 +267,10 @@ export function ProjectCast(props: Props) {
           type="button"
           className="ghost-btn"
           disabled={props.busy || unassigned.length === 0}
-          onClick={() => setPicking((value) => !value)}
+          onClick={() => {
+            setGalleryFind("");
+            setPicking((value) => !value);
+          }}
         >
           Add gallery
         </button>
@@ -285,23 +292,31 @@ export function ProjectCast(props: Props) {
         </button>
       </div>
       {picking && unassigned.length > 0 ? (
-        <ul className="cast-gallery-pick">
-          {unassigned.map((gallery) => (
-            <li key={gallery.id}>
-              <button
-                type="button"
-                className="project-session"
-                onClick={() => {
-                  props.onAddGallery(gallery.id);
-                  setPicking(false);
-                }}
-              >
-                {gallery.name}
-                {gallery.count != null ? <span className="cast-group-count"> · {gallery.count}</span> : null}
-              </button>
-            </li>
-          ))}
-        </ul>
+        <div className="cast-gallery-pick">
+          <NameFilterField value={galleryFind} onChange={setGalleryFind} label="Filter galleries" />
+          {listedGalleries.length === 0 ? (
+            <p className="history-gallery-note">{NAME_FILTER_EMPTY}</p>
+          ) : (
+            <ul>
+              {listedGalleries.map((gallery) => (
+                  <li key={gallery.id}>
+                    <button
+                      type="button"
+                      className="project-session"
+                      onClick={() => {
+                        props.onAddGallery(gallery.id);
+                        setGalleryFind("");
+                        setPicking(false);
+                      }}
+                    >
+                      {gallery.name}
+                      {gallery.count != null ? <span className="cast-group-count"> · {gallery.count}</span> : null}
+                    </button>
+                  </li>
+              ))}
+            </ul>
+          )}
+        </div>
       ) : null}
     </section>
   );

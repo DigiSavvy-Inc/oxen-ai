@@ -1773,6 +1773,35 @@ button.history-expand-preview {
   padding: 4px 6px;
 }
 
+/* The name filter stays at the top of the cream menu and does not scroll away with the list.
+   It fills the menu, so a bar rule that narrows other fields cannot shrink it. */
+.history-gallery-pop .field.name-filter,
+.cast-gallery-pick .field.name-filter {
+  flex: 0 0 auto;
+  width: 100%;
+  max-width: none;
+}
+
+.history-gallery-pop .field.name-filter:focus,
+.cast-gallery-pick .field.name-filter:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+@media (max-width: 860px) {
+  .history-gallery-pop .field.name-filter,
+  .cast-gallery-pick .field.name-filter,
+  .gallery-pick-trigger {
+    min-height: 44px;
+    font-size: 16px;
+  }
+
+  /* The menu stays above the phone tab bar, with the filter inside that box. */
+  .history-gallery-pop {
+    max-height: min(280px, calc(100dvh - var(--tab-bar-space) - 96px));
+  }
+}
+
 /* Add to slot sits right after Add to gallery instead of taking the free space. */
 .history-gallery-tools.history-slot-tools,
 .history-gallery-tools.history-project-tools {
@@ -5123,6 +5152,19 @@ button.history-expand-preview {
   max-width: 160px;
   font-size: 12px;
   padding: 4px 6px;
+}
+
+.gallery-bulk .gallery-pick-trigger {
+  width: 100%;
+  max-width: 160px;
+}
+
+@media (max-width: 860px) {
+  .gallery-bulk .gallery-pick-trigger,
+  .gallery-list-import .gallery-pick-trigger {
+    min-height: 44px;
+    font-size: 16px;
+  }
 }
 
 .gallery-bulk .ghost-btn {
@@ -8518,15 +8560,55 @@ select.attach-role {
 }
 
 .cast-gallery-pick {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
   margin: 0;
   padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--neutral-1);
+}
+
+.cast-gallery-pick ul {
+  margin: 0;
+  padding: 0;
   list-style: none;
   display: flex;
   flex-direction: column;
   gap: 2px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--neutral-1);
+  max-height: min(240px, 40vh);
+  overflow: auto;
+}
+
+.gallery-pick {
+  position: relative;
+  flex: 1 1 140px;
+  min-width: 0;
+  max-width: 220px;
+}
+
+.gallery-list-import .gallery-pick {
+  flex: 1 1 180px;
+  max-width: none;
+}
+
+.gallery-pick-trigger {
+  width: 100%;
+  max-width: none;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.gallery-pick .history-gallery-pop {
+  left: 0;
+  right: auto;
+  top: calc(100% + 4px);
+  bottom: auto;
+  z-index: 8;
 }
 
 .attach-preview-empty {

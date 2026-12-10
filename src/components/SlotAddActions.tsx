@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { NAME_FILTER_EMPTY, nameMatches } from "../lib/name-filter";
 import {
   slotAddNoticeText,
   slotRowMark,
@@ -6,6 +7,7 @@ import {
   type SlotAddNotice,
   type SlotChoice,
 } from "../lib/slot-add";
+import { NameFilterField } from "./NameFilterField";
 
 /**
  * Add to slot, beside Add to gallery. The menu lists the slots usable right now and New slot…,
@@ -29,6 +31,7 @@ export function SlotAddActions({
   buttonClassName?: string;
 }) {
   const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
   const [naming, setNaming] = useState(false);
   const [name, setName] = useState("");
   const [notice, setNotice] = useState<SlotAddNotice | null>(null);
@@ -39,6 +42,7 @@ export function SlotAddActions({
 
   function close() {
     setOpen(false);
+    setQuery("");
     setNaming(false);
     setNotice(null);
     setNoticeId(null);
@@ -48,6 +52,7 @@ export function SlotAddActions({
     if (!open) return;
     function shut() {
       setOpen(false);
+      setQuery("");
       setNaming(false);
       setNotice(null);
       setNoticeId(null);
@@ -96,6 +101,7 @@ export function SlotAddActions({
   }
 
   const noticeText = notice ? slotAddNoticeText(notice) : null;
+  const shown = slots.filter((slot) => nameMatches(slot.name, query));
 
   return (
     <div
@@ -114,6 +120,7 @@ export function SlotAddActions({
       </button>
       {open ? (
         <div className="history-gallery-pop" role="menu" aria-label={label}>
+          {slots.length > 0 ? <NameFilterField value={query} onChange={setQuery} label="Filter slots" /> : null}
           {noticeText ? (
             <p className="history-gallery-confirm" role="status">
               {noticeText}
@@ -121,7 +128,10 @@ export function SlotAddActions({
           ) : null}
           <div className="history-gallery-choices">
             {slots.length === 0 ? <p className="history-gallery-note">No slots yet.</p> : null}
-            {slots.map((slot) => {
+            {slots.length > 0 && shown.length === 0 ? (
+              <p className="history-gallery-note">{NAME_FILTER_EMPTY}</p>
+            ) : null}
+            {shown.map((slot) => {
               const marked = noticeId === slot.id && notice ? slotRowMark(notice) : null;
               return (
                 <button

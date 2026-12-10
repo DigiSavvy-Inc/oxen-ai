@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import type { GallerySummary } from "../lib/api";
 import { collectionGalleries, galleryChoices, type CollectionTab } from "../lib/collection-view";
+import { NAME_FILTER_EMPTY, nameMatches } from "../lib/name-filter";
 import { GALLERY_CARD_DRAG_TYPE, collectionCountLabel, stepCollection } from "../lib/collections";
 import type { HistoryGalleryItem, HistoryGalleryNotice } from "../lib/gallery-history";
 import { moveItem } from "../lib/mentions";
@@ -11,6 +12,7 @@ import { usePopClose } from "../lib/use-pop-close";
 import { CollectionAssets } from "./CollectionAssets";
 import { GalleryCard } from "./GalleryBrowser";
 import { Loader } from "./Loader";
+import { NameFilterField } from "./NameFilterField";
 
 type Props = {
   view: CollectionViewControls;
@@ -183,12 +185,15 @@ function AddGalleries({ view, summaries }: { view: CollectionViewControls; summa
   const { collection, controls } = view;
   const [open, setOpen] = useState(false);
   const [picked, setPicked] = useState<string[]>([]);
+  const [query, setQuery] = useState("");
   const [pending, setPending] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const choices = galleryChoices(controls.collections, summaries, collection.id);
+  const shown = choices.filter((choice) => nameMatches(choice.gallery.name, query));
   usePopClose(open && !pending, ref, () => {
     setOpen(false);
     setPicked([]);
+    setQuery("");
   });
 
   async function add() {
@@ -213,6 +218,7 @@ function AddGalleries({ view, summaries }: { view: CollectionViewControls; summa
         aria-expanded={open}
         onClick={() => {
           setPicked([]);
+          setQuery("");
           setOpen((value) => !value);
         }}
       >
@@ -223,8 +229,11 @@ function AddGalleries({ view, summaries }: { view: CollectionViewControls; summa
           {choices.length === 0 ? (
             <p className="history-gallery-note">Every gallery is already in this collection.</p>
           ) : (
+            <>
+            <NameFilterField value={query} onChange={setQuery} label="Filter galleries" />
             <div className="history-gallery-choices collection-add-list">
-              {choices.map((choice) => (
+              {shown.length === 0 ? <p className="history-gallery-note">{NAME_FILTER_EMPTY}</p> : null}
+              {shown.map((choice) => (
                 <label key={choice.gallery.id} className="collection-add-choice">
                   <input
                     type="checkbox"
@@ -243,6 +252,7 @@ function AddGalleries({ view, summaries }: { view: CollectionViewControls; summa
                 </label>
               ))}
             </div>
+            </>
           )}
           <button
             type="button"

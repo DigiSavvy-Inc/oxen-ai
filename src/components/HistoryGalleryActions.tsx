@@ -5,6 +5,8 @@ import {
   type HistoryGalleryItem,
   type HistoryGalleryNotice,
 } from "../lib/gallery-history";
+import { NAME_FILTER_EMPTY, nameMatches } from "../lib/name-filter";
+import { NameFilterField } from "./NameFilterField";
 
 type Menu = "add" | "set" | "new";
 
@@ -28,6 +30,7 @@ export function HistoryGalleryActions({
   placement?: "above" | "below";
 }) {
   const [menu, setMenu] = useState<Menu | null>(null);
+  const [query, setQuery] = useState("");
   const [name, setName] = useState("");
   const [notice, setNotice] = useState<HistoryGalleryNotice | null>(null);
   const [noticeId, setNoticeId] = useState<string | null>(null);
@@ -43,6 +46,7 @@ export function HistoryGalleryActions({
     function onPointer(event: PointerEvent) {
       if (!rootRef.current?.contains(event.target as Node)) {
         setMenu(null);
+        setQuery("");
         setNotice(null);
         setNoticeId(null);
       }
@@ -52,6 +56,7 @@ export function HistoryGalleryActions({
       event.preventDefault();
       event.stopPropagation();
       setMenu(null);
+      setQuery("");
       setNotice(null);
       setNoticeId(null);
     }
@@ -66,6 +71,7 @@ export function HistoryGalleryActions({
   function open(next: Menu) {
     setNotice(null);
     setNoticeId(null);
+    setQuery("");
     setMenu((current) => (current === next ? null : next));
   }
 
@@ -93,6 +99,7 @@ export function HistoryGalleryActions({
 
   const adding = menu === "add" || menu === "set";
   const incoming = menu === "set" ? setItems : items;
+  const shown = summaries.filter((gallery) => nameMatches(gallery.name, query));
 
   return (
     <div className={`history-gallery-tools${placement === "below" ? " is-below" : ""}`} ref={rootRef}>
@@ -134,6 +141,9 @@ export function HistoryGalleryActions({
           role="menu"
           aria-label={menu === "set" ? `Add all ${setItems.length} to a gallery` : addLabel}
         >
+          {summaries.length > 0 ? (
+            <NameFilterField value={query} onChange={setQuery} label="Filter galleries" />
+          ) : null}
           {noticeText ? (
             <p className="history-gallery-confirm" role="status">
               {noticeText}
@@ -142,8 +152,10 @@ export function HistoryGalleryActions({
           <div className="history-gallery-choices">
             {summaries.length === 0 ? (
               <p className="history-gallery-note">No galleries yet.</p>
+            ) : shown.length === 0 ? (
+              <p className="history-gallery-note">{NAME_FILTER_EMPTY}</p>
             ) : (
-              summaries.map((gallery) => {
+              shown.map((gallery) => {
                 const pending = pendingId === gallery.id;
                 const marked = noticeId === gallery.id && notice ? rowMark(notice) : null;
                 return (
