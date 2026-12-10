@@ -3,10 +3,14 @@
  * here. Anything not listed is refused, so a new route stays closed to tokens until it is added.
  *
  * Patterns: `:name` matches one path segment, a trailing `*` matches one or more segments.
- * Never list a DELETE, settings, admin, branding writes, sign-in routes other than `me`,
- * profile changes, bulk deletes, cleanup, chat, push, or shares.
+ * DELETE is open only for one gallery, one slot, or one collection. Those remove the set.
+ * The files stay in the library. Never list settings, admin, branding writes, sign-in routes
+ * other than `me`, profile changes, generation or file deletes, cleanup, chat, push, or shares.
  */
-export const TOKEN_SCOPE: readonly (readonly [method: "GET" | "POST" | "PUT", pattern: string])[] = [
+export const TOKEN_SCOPE: readonly (readonly [
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
+  pattern: string,
+])[] = [
   ["GET", "/api/health"],
   ["GET", "/api/auth/me"],
   ["GET", "/api/models"],
@@ -25,12 +29,21 @@ export const TOKEN_SCOPE: readonly (readonly [method: "GET" | "POST" | "PUT", pa
   ["GET", "/api/galleries"],
   ["GET", "/api/galleries/:id"],
   ["POST", "/api/galleries"],
+  ["DELETE", "/api/galleries/:id"],
   ["PUT", "/api/galleries/:id/collection"],
   ["GET", "/api/collections"],
+  ["GET", "/api/collections/:id"],
   ["GET", "/api/collections/:id/assets"],
   ["POST", "/api/collections"],
+  ["PATCH", "/api/collections/:id"],
+  ["DELETE", "/api/collections/:id"],
+  ["PUT", "/api/collections/order"],
+  ["PUT", "/api/collections/:id/order"],
   ["GET", "/api/slots"],
+  ["GET", "/api/slots/:id"],
   ["POST", "/api/slots"],
+  ["PATCH", "/api/slots/:id"],
+  ["DELETE", "/api/slots/:id"],
   ["POST", "/api/slots/:id/files"],
   ["GET", "/api/projects"],
   ["GET", "/api/projects/:id"],

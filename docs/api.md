@@ -79,14 +79,20 @@ Generate, read, and organise. Nothing else.
 | GET | `/api/profiles`, `/api/prompts` |
 | GET | `/api/galleries`, `/api/galleries/:id` |
 | POST | `/api/galleries` (create, or save with `id`) |
+| DELETE | `/api/galleries/:id` (the set only; files stay in the library) |
 | PUT | `/api/galleries/:id/collection` |
-| GET | `/api/collections`, `/api/collections/:id/assets` |
+| GET | `/api/collections`, `/api/collections/:id`, `/api/collections/:id/assets` |
 | POST | `/api/collections` |
-| GET | `/api/slots` |
+| PATCH | `/api/collections/:id` |
+| DELETE | `/api/collections/:id` (ungroups its galleries; files stay) |
+| PUT | `/api/collections/order`, `/api/collections/:id/order` |
+| GET | `/api/slots`, `/api/slots/:id` |
 | POST | `/api/slots`, `/api/slots/:id/files` |
+| PATCH | `/api/slots/:id` |
+| DELETE | `/api/slots/:id` (the slot only; files stay in the library) |
 | GET | `/api/projects`, `/api/projects/:id`, `/api/projects/:id/jobs` |
 
-Never allowed: any `DELETE`, `/api/settings/*` (including token management), `/api/admin/*`, branding changes, sign-in routes other than `me`, creating, renaming, activating, or deleting profiles, `/api/library/cleanup`, `/api/generations/delete`, `/api/galleries/files/delete`, `/api/chat`, push notifications, and project shares. New routes are closed to tokens until they are added to `worker/api-scope.ts`.
+A token may delete one gallery, one slot, or one collection. That removes the set. The files stay in the library, and deleting a collection only ungroups its galleries. Never allowed: every other `DELETE`, `/api/settings/*` (including token management), `/api/admin/*`, branding changes, sign-in routes other than `me`, creating, renaming, activating, or deleting profiles, `/api/library/cleanup`, `/api/generations/delete`, `/api/galleries/files/delete`, `/api/chat`, push notifications, and project shares. New routes are closed to tokens until they are added to `worker/api-scope.ts`.
 
 ## Examples
 
@@ -145,6 +151,20 @@ curl -s "$STUDIO/api/galleries/$GALLERY" -H "Authorization: Bearer $TOKEN" \
 ```
 
 To make a new gallery instead, send `{ "name": "Renders", "items": [{ "key": "...", "kind": "image", "name": "Agent render" }] }` with no `id`.
+
+### Read a gallery or a slot and take its files
+
+`GET /api/galleries/<id>` and `GET /api/slots/<id>` return that set on the profile this request is using. `items` (a gallery) and `files` (a slot) are in saved order. Each file has `id`, `key`, `name`, `kind` (`image`, `video`, or `audio`), `position` (starting at 0), and `url`. `url` is a signed Studio link, good for about 12 hours. Pass `url` to generate or download it. Pass `key` when you save the file into a gallery or a slot. A slot that uses a gallery returns that gallery's files, in the gallery's order.
+
+```bash
+curl -s "$STUDIO/api/galleries/$GALLERY" -H "Authorization: Bearer $TOKEN" \
+  | jq '.gallery.items[] | {id, key, name, kind, position, url}'
+
+curl -s "$STUDIO/api/slots/$SLOT" -H "Authorization: Bearer $TOKEN" \
+  | jq '.slot | {id, name, files: [.files[] | {id, key, name, kind, position, url}]}'
+```
+
+A collection does not hold files of its own. `GET /api/collections/<id>` returns its gallery ids in saved order. `GET /api/collections/<id>/assets` returns the files across those galleries, one page at a time, each with `key`, `name`, `kind`, and `url`.
 
 ### File a gallery in a collection
 

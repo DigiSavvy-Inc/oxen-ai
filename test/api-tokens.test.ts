@@ -371,12 +371,21 @@ describe("token scope", () => {
     "GET /api/galleries",
     "GET /api/galleries/:id",
     "POST /api/galleries",
+    "DELETE /api/galleries/:id",
     "PUT /api/galleries/:id/collection",
     "GET /api/collections",
+    "GET /api/collections/:id",
     "GET /api/collections/:id/assets",
     "POST /api/collections",
+    "PATCH /api/collections/:id",
+    "DELETE /api/collections/:id",
+    "PUT /api/collections/order",
+    "PUT /api/collections/:id/order",
     "GET /api/slots",
+    "GET /api/slots/:id",
     "POST /api/slots",
+    "PATCH /api/slots/:id",
+    "DELETE /api/slots/:id",
     "POST /api/slots/:id/files",
     "GET /api/projects",
     "GET /api/projects/:id",
@@ -398,11 +407,16 @@ describe("token scope", () => {
     for (const route of ALLOWED) expect(routes).toContain(route);
   });
 
-  it("never opens a delete, settings, admin, branding write, profile change, share, push, or chat", () => {
+  it("never opens a file delete, settings, admin, branding write, profile change, share, push, or chat", () => {
+    const setDeletes = new Set([
+      "DELETE /api/galleries/:id",
+      "DELETE /api/slots/:id",
+      "DELETE /api/collections/:id",
+    ]);
     for (const route of routes) {
       const [method, path] = route.split(" ") as [string, string];
       const forbidden =
-        method === "DELETE" ||
+        (method === "DELETE" && !setDeletes.has(route)) ||
         path.startsWith("/api/settings") ||
         path.startsWith("/api/admin") ||
         (path.startsWith("/api/branding") && method !== "GET") ||
@@ -426,7 +440,8 @@ describe("token scope", () => {
       .prepare(`INSERT INTO galleries (id, user_id, name, created_at, updated_at, profile_id) VALUES ('g1', ?, 'Keep', 1, 1, ?)`)
       .run(USER, PROFILE);
     for (const [method, path] of [
-      ["DELETE", "/api/galleries/g1"],
+      ["POST", "/api/galleries/files/delete"],
+      ["DELETE", "/api/generations/missing"],
       ["POST", "/api/profiles"],
       ["POST", "/api/profiles/profile-2/activate"],
       ["PUT", "/api/settings/studio"],
@@ -439,6 +454,221 @@ describe("token scope", () => {
     expect(raw.prepare(`SELECT id FROM galleries`).all()).toHaveLength(1);
     expect(raw.prepare(`SELECT active_profile_id FROM user_settings`).get()).toMatchObject({
       active_profile_id: PROFILE,
+    });
+  });
+});
+
+describe("agent galleries, slots, and collections", () => {
+  type MediaFile = { id: string; name: string; kind: string; position: number; key: string; url: string };
+
+  function signed(url: string, key: string) {
+    expect(url.startsWith("data:")).toBe(false);
+    expect(url.startsWith(`https://studio.digisavvy.dev/api/media/${key}?`)).toBe(true);
+    expect(url).toContain("sig=");
+  }
+
+  function agentEnv(db: D1Database) {
+    return makeEnv(db, { PUBLIC_BASE_URL: "https://studio.digisavvy.dev" });
+  }
+
+  it("creates, reads, updates, and deletes a gallery and returns its files in order", async () => {
+    const { db, raw } = openDb();
+    const env = agentEnv(db);
+    const token = await newToken(db);
+    const headers = bearer(token);
+    const wide = `u/${USER}/wide.png`;
+    const clip = `u/${USER}/clip.mp4`;
+    const created = await call(env, "/api/galleries", {
+      method: "POST",
+      headers,
+      body: {
+        name: "Day",
+        items: [
+          { kind: "image", name: "wide.png", key: wide },
+          { kind: "video", name: "clip.mp4", key: clip },
+        ],
+      },
+    });
+    expect(created.status).toBe(200);
+    const gallery = ((await created.json()) as { gallery: { id: string; items: MediaFile[] } }).gallery;
+    expect(gallery.items.map((item) => [item.name, item.kind, item.position, item.key])).toEqual([
+      ["wide.png", "image", 0, wide],
+      ["clip.mp4", "video", 1, clip],
+    ]);
+    for (const item of gallery.items) {
+      expect(item.id).toBeTruthy();
+      signed(item.url, item.key);
+    }
+    const read = await call(env, `/api/galleries/${gallery.id}`, { headers });
+    expect(read.status).toBe(200);
+    const again = ((await read.json()) as { gallery: { items: MediaFile[] } }).gallery;
+    expect(again.items.map((item) => item.key)).toEqual([wide, clip]);
+
+    const renamed = await call(env, "/api/galleries", {
+      method: "POST",
+      headers,
+      body: {
+        id: gallery.id,
+        name: "Day 2",
+        items: [
+          { kind: "video", name: "clip.mp4", key: clip },
+          { kind: "image", name: "wide.png", key: wide },
+        ],
+      },
+    });
+    expect(renamed.status).toBe(200);
+    const saved = ((await renamed.json()) as { gallery: { name: string; items: MediaFile[] } }).gallery;
+    expect(saved.name).toBe("Day 2");
+    expect(saved.items.map((item) => item.key)).toEqual([clip, wide]);
+
+    const removed = await call(env, `/api/galleries/${gallery.id}`, { method: "DELETE", headers });
+    expect(removed.status).toBe(200);
+    expect((await call(env, `/api/galleries/${gallery.id}`, { headers })).status).toBe(404);
+    expect(raw.prepare(`SELECT id FROM galleries`).all()).toEqual([]);
+    expect(raw.prepare(`SELECT id FROM gallery_items`).all()).toEqual([]);
+  });
+
+  it("reads one slot, including a linked gallery, and updates and deletes it", async () => {
+    const { db, raw } = openDb();
+    const env = agentEnv(db);
+    const token = await newToken(db);
+    const headers = bearer(token);
+    const first = `u/${USER}/a.png`;
+    const second = `u/${USER}/b.png`;
+    const made = await call(env, "/api/slots", {
+      method: "POST",
+      headers,
+      body: {
+        name: "Maya",
+        files: [
+          { kind: "image", name: "a.png", key: first },
+          { kind: "image", name: "b.png", key: second },
+        ],
+      },
+    });
+    expect(made.status).toBe(200);
+    const created = ((await made.json()) as { slot: { id: string; files: MediaFile[] } }).slot;
+    const read = await call(env, `/api/slots/${created.id}`, { headers });
+    expect(read.status).toBe(200);
+    const slot = ((await read.json()) as { slot: { id: string; name: string; files: MediaFile[] } }).slot;
+    expect(slot.files.map((file) => [file.name, file.kind, file.position, file.key])).toEqual([
+      ["a.png", "image", 0, first],
+      ["b.png", "image", 1, second],
+    ]);
+    for (const file of slot.files) {
+      expect(file.id).toBeTruthy();
+      signed(file.url, file.key);
+    }
+    expect((await call(env, `/api/slots/${created.id}`, { headers: cookie() })).status).toBe(200);
+    expect(
+      (
+        await call(env, `/api/slots/${created.id}`, {
+          headers: bearer(token, { "X-Studio-Profile": OTHER_PROFILE }),
+        })
+      ).status,
+    ).toBe(404);
+
+    const renamed = await call(env, `/api/slots/${created.id}`, {
+      method: "PATCH",
+      headers,
+      body: { name: "Maya close" },
+    });
+    const renamedSlot = ((await renamed.json()) as { slot: { name: string; files: MediaFile[] } }).slot;
+    expect(renamedSlot.name).toBe("Maya close");
+    expect(renamedSlot.files.map((file) => file.key)).toEqual([first, second]);
+
+    const gallery = await call(env, "/api/galleries", {
+      method: "POST",
+      headers,
+      body: {
+        name: "Loft",
+        items: [
+          { kind: "image", name: "floor.png", key: `u/${USER}/floor.png` },
+          { kind: "video", name: "room.mp4", key: `u/${USER}/room.mp4` },
+        ],
+      },
+    });
+    const galleryId = ((await gallery.json()) as { gallery: { id: string } }).gallery.id;
+    const linked = await call(env, `/api/slots/${created.id}`, {
+      method: "PATCH",
+      headers,
+      body: { galleryId },
+    });
+    const linkedSlot = ((await linked.json()) as { slot: { galleryId: string; files: MediaFile[] } }).slot;
+    expect(linkedSlot.galleryId).toBe(galleryId);
+    expect(linkedSlot.files.map((file) => [file.position, file.name])).toEqual([
+      [0, "floor.png"],
+      [1, "room.mp4"],
+    ]);
+    signed(linkedSlot.files[0]!.url, `u/${USER}/floor.png`);
+
+    const removed = await call(env, `/api/slots/${created.id}`, { method: "DELETE", headers });
+    expect(removed.status).toBe(200);
+    expect((await call(env, `/api/slots/${created.id}`, { headers })).status).toBe(404);
+    expect(raw.prepare(`SELECT id FROM slots`).all()).toEqual([]);
+    expect(raw.prepare(`SELECT id FROM galleries`).all()).toHaveLength(1);
+  });
+
+  it("creates, reads, updates, reorders, and deletes a collection without removing its galleries", async () => {
+    const { db, raw } = openDb();
+    const env = agentEnv(db);
+    const token = await newToken(db);
+    const headers = bearer(token);
+    const created = await call(env, "/api/collections", { method: "POST", headers, body: { name: "Shoot" } });
+    expect(created.status).toBe(200);
+    const id = ((await created.json()) as { collection: { id: string; galleryIds: string[] } }).collection.id;
+    const gallery = await call(env, "/api/galleries", {
+      method: "POST",
+      headers,
+      body: {
+        name: "Day 1",
+        collectionId: id,
+        items: [{ kind: "image", name: "a.png", key: `u/${USER}/a.png` }],
+      },
+    });
+    const madeGallery = ((await gallery.json()) as { gallery: { id: string; items: MediaFile[] } }).gallery;
+    const galleryId = madeGallery.id;
+    signed(madeGallery.items[0]!.url, `u/${USER}/a.png`);
+
+    const read = await call(env, `/api/collections/${id}`, { headers });
+    expect(read.status).toBe(200);
+    expect(((await read.json()) as { collection: { name: string; galleryIds: string[] } }).collection).toMatchObject({
+      name: "Shoot",
+      galleryIds: [galleryId],
+    });
+    expect(
+      (await call(env, `/api/collections/${id}`, { headers: bearer(token, { "X-Studio-Profile": OTHER_PROFILE }) }))
+        .status,
+    ).toBe(404);
+
+    const renamed = await call(env, `/api/collections/${id}`, {
+      method: "PATCH",
+      headers,
+      body: { name: "Shoot 1" },
+    });
+    expect(((await renamed.json()) as { collection: { name: string } }).collection.name).toBe("Shoot 1");
+    const ordered = await call(env, "/api/collections/order", { method: "PUT", headers, body: { ids: [id] } });
+    expect(await ordered.json()).toEqual({ ids: [id] });
+    const inner = await call(env, `/api/collections/${id}/order`, {
+      method: "PUT",
+      headers,
+      body: { galleryIds: [galleryId] },
+    });
+    expect(await inner.json()).toEqual({ galleryIds: [galleryId] });
+
+    const assets = await call(env, `/api/collections/${id}/assets`, { headers });
+    const page = (await assets.json()) as { assets: { key: string; kind: string; name: string; url: string }[] };
+    expect(page.assets.map((asset) => [asset.name, asset.kind, asset.key])).toEqual([
+      ["a.png", "image", `u/${USER}/a.png`],
+    ]);
+    signed(page.assets[0]!.url, `u/${USER}/a.png`);
+
+    const removed = await call(env, `/api/collections/${id}`, { method: "DELETE", headers });
+    expect(await removed.json()).toEqual({ ok: true, ungrouped: 1 });
+    expect((await call(env, `/api/collections/${id}`, { headers })).status).toBe(404);
+    expect(raw.prepare(`SELECT id, collection_id FROM galleries`).get()).toMatchObject({
+      id: galleryId,
+      collection_id: null,
     });
   });
 });
@@ -505,6 +735,7 @@ describe("X-Studio-Profile on routes that take an id", () => {
   const requests: [string, string, unknown?][] = [
     ["GET", "/api/galleries/g-personal"],
     ["POST", "/api/galleries", { id: "g-personal", name: "Renamed", items: [] }],
+    ["DELETE", "/api/galleries/g-personal"],
     ["GET", "/api/projects/p-personal"],
     ["GET", "/api/projects/p-personal/jobs"],
     ["GET", "/api/generations/gen-personal"],

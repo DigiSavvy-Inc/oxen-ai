@@ -334,6 +334,8 @@ export type SlotFile = {
   key: string;
   label: string | null;
   role: MediaRole | null;
+  /** Saved order, starting at 0. */
+  position: number;
   url: string | null;
   thumbUrl: string | null;
 };
@@ -890,6 +892,10 @@ export const api = {
     fetch("/api/collections").then((r) =>
       parseJson<{ collections: StudioCollection[]; ready: boolean }>(r),
     ),
+  collection: (id: string) =>
+    fetch(`/api/collections/${encodeURIComponent(id)}`).then((r) =>
+      parseJson<{ collection: StudioCollection }>(r),
+    ),
   createCollection: (name: string) =>
     fetch("/api/collections", {
       method: "POST",
@@ -974,6 +980,10 @@ export const api = {
     fetch("/api/slots")
       .then((r) => parseJson<{ slots: StudioSlot[] }>(r))
       .then((data) => ({ slots: data.slots.map(readSlot) })),
+  slot: (id: string) =>
+    fetch(`/api/slots/${encodeURIComponent(id)}`)
+      .then((r) => parseJson<{ slot: StudioSlot }>(r))
+      .then((data) => ({ slot: readSlot(data.slot) })),
   createSlot: (body: {
     name: string;
     handle?: string;

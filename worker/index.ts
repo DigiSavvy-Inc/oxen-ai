@@ -173,6 +173,7 @@ import {
   appendSlotFiles,
   createSlot,
   deleteSlot,
+  getSlot,
   listSlots,
   saveProjectSlotsAsGallery,
   saveSlotAsGallery,
@@ -1840,6 +1841,10 @@ app.get("/api/galleries/:id", async (c) => {
 
 app.delete("/api/galleries/:id", async (c) => {
   const user = await requireUser(c);
+  const existing = await getGallery(c.env.DB, user.id, c.req.param("id"));
+  if (!existing || outsideRequestProfile(c, existing.profileId)) {
+    throw new HTTPException(404, { message: "Gallery not found" });
+  }
   const removed = await deleteGallery(c.env.DB, user.id, c.req.param("id"));
   if (!removed) {
     throw new HTTPException(404, { message: "Gallery not found" });
@@ -1963,6 +1968,12 @@ app.get("/api/collections", async (c) => {
   return c.json(await listCollections(c.env, user.id, profileId));
 });
 
+app.get("/api/collections/:id", async (c) => {
+  const user = await requireUser(c);
+  const profileId = await requestProfile(c, user);
+  return c.json({ collection: await collectionJson(c.env, user.id, profileId, c.req.param("id")) });
+});
+
 app.post("/api/collections", async (c) => {
   const user = await requireUser(c);
   const profileId = await requestProfile(c, user);
@@ -2051,6 +2062,15 @@ app.get("/api/slots", async (c) => {
   const profileId = await requestProfile(c, user);
   if (!profileId) return c.json({ slots: [] });
   return c.json({ slots: await listSlots(c.env, user.id, profileId) });
+});
+
+app.get("/api/slots/:id", async (c) => {
+  const user = await requireUser(c);
+  const profileId = await requestProfile(c, user);
+  if (!profileId) throw new HTTPException(404, { message: "Slot not found" });
+  const slot = await getSlot(c.env, user.id, profileId, c.req.param("id"));
+  if (!slot) throw new HTTPException(404, { message: "Slot not found" });
+  return c.json({ slot });
 });
 
 app.post("/api/slots", async (c) => {

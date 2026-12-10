@@ -51,6 +51,8 @@ export type SlotFileInput = {
 
 export type SlotFileJson = SlotFileInput & {
   id: string;
+  /** Saved order, starting at 0. The `files` array is already in this order. */
+  position: number;
   url: string | null;
   thumbUrl: string | null;
 };
@@ -488,6 +490,7 @@ async function signFiles(
       ]);
       signed.set(row.id, {
         id: row.id,
+        position: row.position,
         kind,
         name: row.name,
         key: row.media_key,
@@ -499,6 +502,25 @@ async function signFiles(
     }),
   );
   return signed;
+}
+
+/** One slot on this profile, with its files in saved order. Null when it is missing or elsewhere. */
+export async function getSlot(
+  env: Env,
+  userId: string,
+  profileId: string,
+  id: string,
+): Promise<SlotJson | null> {
+  let row: SlotRow | null;
+  try {
+    row = await slotRow(env.DB, userId, id);
+  } catch (err) {
+    if (missingTable(err)) return null;
+    throw err;
+  }
+  if (!row || (row.profile_id ?? "") !== profileId) return null;
+  const [slot] = await presentSlots(env, userId, [row]);
+  return slot ?? null;
 }
 
 export async function listSlots(env: Env, userId: string, profileId: string | null): Promise<SlotJson[]> {
@@ -546,7 +568,7 @@ async function presentSlots(env: Env, userId: string, rows: SlotRow[]): Promise<
   const linkedRows: FileRow[] = [];
   for (const gallery of galleries.values()) {
     if (!gallery) continue;
-    gallery.items.forEach((item, position) => {
+    gallery.items.forEach((item) => {
       linkedRows.push({
         id: item.id,
         slot_id: gallery.id,
@@ -555,7 +577,7 @@ async function presentSlots(env: Env, userId: string, rows: SlotRow[]): Promise<
         media_key: item.key,
         label: item.label,
         role: item.role,
-        position,
+        position: item.position,
       });
     });
   }
