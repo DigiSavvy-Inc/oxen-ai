@@ -108,6 +108,12 @@ export function providerJobFromBody(
   if (taskType === "extend" && (images.length > 0 || audios.length > 0 || startImageUrl)) {
     return { ok: false, message: "Extend video takes only the clip: remove the images and audio" };
   }
+  // Auto length: the model picks it. Edit keeps the clip's length, so Auto means nothing there.
+  const autoDuration = videoOn && body.duration === "auto" && taskType !== "edit";
+  // VideoRouter refuses Auto with any reference video ("send a number of seconds").
+  if (autoDuration && videos.length > 0) {
+    return { ok: false, message: "Auto length doesn't work with a reference video: pick a length" };
+  }
   const rawDuration = typeof body.duration === "string" ? Number(body.duration) : body.duration;
   const durationSecs =
     typeof rawDuration === "number" && Number.isFinite(rawDuration) && rawDuration > 0 ? rawDuration : undefined;
@@ -119,6 +125,7 @@ export function providerJobFromBody(
       prompt,
       kind,
       durationSecs,
+      ...(autoDuration ? { autoDuration: true } : {}),
       resolution: text(body.resolution) || undefined,
       aspectRatio: text(body.aspect_ratio) || undefined,
       generateAudio: typeof body.generate_audio === "boolean" ? body.generate_audio : undefined,
@@ -144,7 +151,8 @@ export function providerJobRefCount(job: ProviderJob): number {
 /** What Studio records in params_json for a provider job: settings by the same names Oxen rows use. */
 export function providerJobRecord(job: ProviderJob): Record<string, unknown> {
   const record: Record<string, unknown> = { model: job.model, prompt: job.prompt, num_generations: job.count };
-  if (job.durationSecs != null) record.duration = job.durationSecs;
+  if (job.autoDuration) record.duration = "auto";
+  else if (job.durationSecs != null) record.duration = job.durationSecs;
   if (job.resolution) record.resolution = job.resolution;
   if (job.aspectRatio) record.aspect_ratio = job.aspectRatio;
   if (job.generateAudio != null) record.generate_audio = job.generateAudio;

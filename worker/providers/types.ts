@@ -174,6 +174,8 @@ export type ProviderJob = {
   prompt: string;
   kind: "image" | "video" | "audio";
   durationSecs?: number;
+  /** VideoRouter `duration_secs: "auto"`: the model picks the length. Takes the place of `durationSecs`. */
+  autoDuration?: boolean;
   resolution?: string;
   aspectRatio?: string;
   generateAudio?: boolean;

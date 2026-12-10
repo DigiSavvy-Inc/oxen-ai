@@ -1,7 +1,7 @@
 import { providerDisplayLabel, type ProviderId, type ProviderSettings } from "../../worker/providers/types";
 import { PROVIDER_REFS_MAX } from "../../worker/providers/job";
 import { imageSizeOptions, VIDEOROUTER_FEE_RATE, type VideoRouterControls } from "../../worker/providers/videorouter";
-import type { GenerationMode, MediaSlot, ModelControls, OxenModel } from "./api";
+import type { DurationControl, GenerationMode, MediaSlot, ModelControls, OxenModel } from "./api";
 
 export { providerDisplayLabel };
 export type { ProviderId, ProviderSettings, VideoRouterControls };
@@ -315,6 +315,19 @@ function plainControls(controls: VideoRouterControls, slots: MediaSlot[]): Model
 }
 
 /**
+ * Length for a VideoRouter video row. A row that can pick its own length gets a list, Auto first,
+ * then each second; it still starts at the shortest, so nobody holds the longest clip's price by
+ * accident.
+ */
+export function providerDurationControl(duration: VideoRouterControls["duration"]): DurationControl | null {
+  if (!duration) return null;
+  if (!duration.auto) return { kind: "int", min: duration.min, max: duration.max, step: duration.step };
+  const values = ["auto"];
+  for (let s = duration.min; s <= duration.max; s += duration.step) values.push(String(s));
+  return { kind: "enum", values, defaultValue: String(duration.min) };
+}
+
+/**
  * The composer's controls for a VideoRouter model, in the shape Oxen models use, so the existing
  * toolbar shows resolution, duration, aspect ratio, audio, frames, and reference slots. Price comes
  * from the quote, not from schema pricing. Image and audio models list no capabilities: an image
@@ -354,9 +367,7 @@ export function providerModelControls(controls: VideoRouterControls, mode: Gener
   return {
     modelId: controls.modelId,
     aspectRatios: controls.aspectRatios,
-    duration: controls.duration
-      ? { kind: "int", min: controls.duration.min, max: controls.duration.max, step: controls.duration.step }
-      : null,
+    duration: providerDurationControl(controls.duration),
     seed: false,
     generateAudio: controls.generateAudio,
     generateAudioDefault: controls.generateAudio ? true : null,
@@ -463,6 +474,8 @@ export function providerModelPrice(
   const [key, rate] = asked ?? flat ?? cheapest ?? rates[0]!;
   const wanted = typeof opts.duration === "string" ? Number(opts.duration) : opts.duration;
   let seconds = typeof wanted === "number" && Number.isFinite(wanted) && wanted > 0 ? wanted : 5;
+  // Auto holds the longest clip's price while it renders, so the menu shows that most.
+  if (opts.duration === "auto" && controls.duration?.auto) seconds = controls.duration.max;
   if (controls.duration) seconds = Math.min(Math.max(seconds, controls.duration.min), controls.duration.max);
   const count = Math.max(1, Math.floor(opts.count) || 1);
   const total = rate * seconds * (1 + VIDEOROUTER_FEE_RATE) * count;

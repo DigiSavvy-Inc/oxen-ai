@@ -2421,7 +2421,10 @@ export default function App() {
           ]
             .filter(Boolean)
             .join(" and ")}, or set Task to Auto.`
-        : null;
+        : // VideoRouter refuses Auto length with any reference video; Edit sends no length at all.
+          activeProvider !== "oxen" && mode && modeIsVideo(mode) && duration === "auto" && vrTask !== "edit" && videoCount > 0
+          ? "Auto length doesn’t work with a reference video. Pick a length, or remove the video."
+          : null;
   const generateBlock = unattachedMention
     ? `The prompt mentions ${unattachedMention}, which isn’t attached. Attach it in the references or take it out of the prompt.`
     : voiceBlock

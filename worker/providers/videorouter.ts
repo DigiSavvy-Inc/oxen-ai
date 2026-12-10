@@ -98,7 +98,8 @@ export type VideoRouterModel = {
     keyframes?: boolean;
     input_references?: { images?: number; videos?: number; audio?: number; combined?: number } | null;
     generate_audio?: boolean;
-    duration_secs?: { min?: number; max?: number; step?: number } | null;
+    /** `auto`: takes `duration_secs: "auto"` (Seedance rows on atlascloud and fal, 2026-12-09). */
+    duration_secs?: { min?: number; max?: number; step?: number; auto?: boolean } | null;
     aspect_ratios?: string[] | null;
     reference_aspect_ratios?: string[] | null;
   } | null;
@@ -144,7 +145,8 @@ export type VideoRouterControls = {
    * reads them (2K, or 1024x1024/high). Null when the model has one flat rate (`*`).
    */
   resolutions: string[] | null;
-  duration: { min: number; max: number; step: number } | null;
+  /** `auto`: the model can pick the length itself (not with a reference video). */
+  duration: { min: number; max: number; step: number; auto?: boolean } | null;
   aspectRatios: string[] | null;
   generateAudio: boolean;
   startImage: boolean;
@@ -284,7 +286,9 @@ export function controlsFromVideoRouterModel(model: VideoRouterModel): VideoRout
     unit,
     resolutions: resolutions.length > 0 ? resolutions : null,
     duration:
-      min != null && max != null && max >= min ? { min, max, step: step != null && step > 0 ? step : 1 } : null,
+      min != null && max != null && max >= min
+        ? { min, max, step: step != null && step > 0 ? step : 1, ...(span?.auto === true ? { auto: true } : {}) }
+        : null,
     aspectRatios: Array.isArray(caps.aspect_ratios) && caps.aspect_ratios.length > 0 ? [...caps.aspect_ratios] : null,
     generateAudio: caps.generate_audio === true,
     startImage: caps.start_image_url === true,
@@ -317,7 +321,9 @@ export function videoRouterBody(job: ProviderJob, settings: ProviderSettings): R
   // seconds to add.
   const edit = job.taskType === "edit";
   if (job.taskType) body.task_type = job.taskType;
-  if (!edit && job.durationSecs != null && Number.isFinite(job.durationSecs)) body.duration_secs = job.durationSecs;
+  // "auto" holds the longest clip's price while it renders and bills the length the model picks.
+  if (!edit && job.autoDuration) body.duration_secs = "auto";
+  else if (!edit && job.durationSecs != null && Number.isFinite(job.durationSecs)) body.duration_secs = job.durationSecs;
   if (job.resolution) body.resolution = job.resolution;
   if (!edit && job.aspectRatio) body.aspect_ratio = job.aspectRatio;
   if (typeof job.generateAudio === "boolean") body.generate_audio = job.generateAudio;
