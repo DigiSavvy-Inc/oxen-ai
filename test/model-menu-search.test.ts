@@ -23,4 +23,10 @@ describe("model menu search", () => {
     expect(ids("kling")).toEqual([]);
     expect(ids("  ")).toHaveLength(models.length);
   });
+
+  it("matches the shown name and skips a description that is not that name", () => {
+    const named = [{ id: "flux-3.1-video", display_name: "Flux Video", description: "text-to-image" }];
+    expect(filterModels(named, "text-to-image")).toEqual([]);
+    expect(filterModels(named, "FLUX").map((model) => model.id)).toEqual(["flux-3.1-video"]);
+  });
 });

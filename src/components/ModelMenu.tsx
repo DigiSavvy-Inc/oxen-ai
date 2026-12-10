@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
-import { filterModels, groupPreferredModels, modelLabel, type MenuModel } from "../lib/model-menu";
+import { NAME_FILTER_EMPTY } from "../lib/name-filter";
+import { filterModels, groupPreferredModels, modelLabel, placeModelMenu, type MenuModel } from "../lib/model-menu";
 import { modeIconsLabel, modelModes } from "../lib/mode-icons";
 import { ModeIcons } from "./ModeIcon";
+import { NameFilterField } from "./NameFilterField";
 
 type Props = {
   models: MenuModel[];
@@ -26,17 +28,12 @@ type Props = {
   block?: boolean;
 };
 
-type Box = { left: number; width?: number; top?: number; bottom?: number; maxHeight: number };
-
-const POP_WIDTH = 320;
-const POP_HEIGHT = 320;
-
 export function ModelMenu(props: Props) {
   const { models, preferred, value, onChange, emptyOption, detail, muted, disabled = false, block = false } = props;
   const [open, setOpen] = useState(false);
   const [hot, setHot] = useState(0);
   const [ownQuery, setOwnQuery] = useState("");
-  const [box, setBox] = useState<Box | null>(null);
+  const [box, setBox] = useState<ReturnType<typeof placeModelMenu> | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const popRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -84,20 +81,16 @@ export function ModelMenu(props: Props) {
       const trigger = rootRef.current?.querySelector(".model-menu-trigger");
       if (!(trigger instanceof HTMLElement)) return;
       const rect = trigger.getBoundingClientRect();
-      const width = block ? Math.min(Math.max(rect.width, POP_WIDTH), window.innerWidth - 16) : undefined;
-      const left = Math.max(8, Math.min(rect.left, window.innerWidth - (width ?? POP_WIDTH) - 8));
-      const above = rect.top - 12;
-      const below = window.innerHeight - rect.bottom - 12;
-      if (block && (below >= POP_HEIGHT || below >= above)) {
-        setBox({ left, width, top: rect.bottom + 6, maxHeight: Math.min(POP_HEIGHT, Math.max(160, below)) });
-        return;
-      }
-      setBox({
-        left,
-        width,
-        bottom: window.innerHeight - rect.top + 6,
-        maxHeight: Math.min(POP_HEIGHT, Math.max(160, above)),
-      });
+      const bar = window.innerWidth <= 860 ? document.querySelector(".phone-tab-bar") : null;
+      const tabBar = bar instanceof HTMLElement ? bar.getBoundingClientRect().height : 0;
+      setBox(
+        placeModelMenu({
+          trigger: { top: rect.top, bottom: rect.bottom, left: rect.left, width: rect.width },
+          viewport: { width: window.innerWidth, height: window.innerHeight },
+          block,
+          tabBar,
+        }),
+      );
     }
     place();
     window.addEventListener("resize", place);
@@ -191,7 +184,7 @@ export function ModelMenu(props: Props) {
     ? `${controlLabel}: ${triggerLabel}${triggerKinds ? `. ${triggerKinds}` : ""}`
     : controlLabel;
   const headingRest = grouped.preferred.length > 0 ? "All" : "Models";
-  const emptyLabel = searching ? `No models match “${query.trim()}”` : "No models";
+  const emptyLabel = searching ? NAME_FILTER_EMPTY : "No models";
   const offset = clearRow.length;
 
   function option(model: MenuModel, index: number, key: string) {
@@ -247,20 +240,14 @@ export function ModelMenu(props: Props) {
           className="model-menu-pop"
           style={{ left: box.left, width: box.width, top: box.top, bottom: box.bottom, maxHeight: box.maxHeight }}
         >
-          <input
-            ref={searchRef}
-            className="field model-menu-search"
-            type="search"
-            placeholder="Search models"
+          <NameFilterField
+            inputRef={searchRef}
             value={query}
-            aria-label="Filter models"
-            aria-controls={listId}
-            aria-activedescendant={options[activeHot] ? `${listId}-${activeHot}` : undefined}
-            autoComplete="off"
-            autoCorrect="off"
-            spellCheck={false}
-            onChange={(event) => {
-              setQuery(event.target.value);
+            label="Filter models"
+            controls={listId}
+            activeDescendant={options[activeHot] ? `${listId}-${activeHot}` : undefined}
+            onChange={(next) => {
+              setQuery(next);
               setHot(0);
             }}
             onKeyDown={onSearchKeyDown}

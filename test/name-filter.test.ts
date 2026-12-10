@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { NAME_FILTER_EMPTY, nameMatches } from "../src/lib/name-filter";
+import { modelLabel, placeModelMenu } from "../src/lib/model-menu";
 
 function source(path: string): string {
   return readFileSync(new URL(path, import.meta.url), "utf8");
@@ -86,6 +87,53 @@ describe("name filter on the long menus", () => {
     }
   });
 
+  it("filters the model menu by the shown name and leaves the row click as select", () => {
+    const menu = source("../src/components/ModelMenu.tsx");
+    const filter = source("../src/lib/model-menu.ts");
+    expect(menu).toContain("<NameFilterField");
+    expect(menu).toContain('label="Filter models"');
+    expect(menu).toContain("NAME_FILTER_EMPTY");
+    expect(menu).toContain("onChoose={() => choose(model.id)}");
+    const filterAt = menu.indexOf("<NameFilterField");
+    const listAt = menu.indexOf('className="model-menu-list"');
+    expect(filterAt).toBeGreaterThan(-1);
+    expect(filterAt).toBeLessThan(listAt);
+    expect(filter).toContain("nameMatches(label, needle)");
+    expect(nameMatches(modelLabel({ id: "flux-3.1-video", display_name: "Flux 3.1 Video" }), "flux")).toBe(true);
+    expect(nameMatches(modelLabel({ id: "kling-v2", display_name: "Kling 2.0" }), "KLING")).toBe(true);
+  });
+
+  it("keeps the model filter on screen above the phone tab bar", () => {
+    const nearTheTop = placeModelMenu({
+      trigger: { top: 120, bottom: 164, left: 16, width: 340 },
+      viewport: { width: 390, height: 844 },
+      block: false,
+      tabBar: 52,
+    });
+    expect(nearTheTop.top).toBe(170);
+    expect((nearTheTop.top ?? 0) + nearTheTop.maxHeight).toBeLessThanOrEqual(844 - 52);
+    expect(nearTheTop.maxHeight).toBeGreaterThan(44);
+
+    const low = placeModelMenu({
+      trigger: { top: 600, bottom: 644, left: 16, width: 340 },
+      viewport: { width: 390, height: 844 },
+      block: false,
+      tabBar: 52,
+    });
+    const popTop = 844 - (low.bottom ?? 0) - low.maxHeight;
+    expect(popTop).toBeGreaterThanOrEqual(0);
+    expect(844 - (low.bottom ?? 0)).toBeLessThanOrEqual(600);
+
+    const desktop = placeModelMenu({
+      trigger: { top: 700, bottom: 732, left: 100, width: 280 },
+      viewport: { width: 1400, height: 900 },
+      block: false,
+      tabBar: 0,
+    });
+    expect(desktop.top).toBeUndefined();
+    expect(desktop.maxHeight).toBe(320);
+  });
+
   it("keeps the filter inside the cream menu, unclipped, and tappable on a phone", () => {
     const rule = css.slice(
       css.indexOf(".history-gallery-pop .field.name-filter"),
@@ -94,6 +142,7 @@ describe("name filter on the long menus", () => {
     expect(rule).toContain("flex: 0 0 auto;");
     expect(rule).toContain("max-width: none;");
     const phone = css.slice(css.indexOf("@media (max-width: 860px)", css.indexOf(".name-filter")));
+    expect(phone).toContain(".model-menu-pop .field.name-filter");
     expect(phone).toContain("font-size: 16px;");
     expect(phone).toContain("min-height: 44px;");
     expect(phone).toContain("var(--tab-bar-space)");

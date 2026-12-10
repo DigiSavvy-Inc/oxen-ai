@@ -70,6 +70,26 @@ test("on a phone Settings is one row that opens the Shot settings sheet, and Esc
   await expect(page.getByRole("dialog", { name: "Shot settings" })).toBeHidden();
 });
 
+test("on a phone the model name filter sits in Shot settings above the tab bar", async ({ page }) => {
+  await page.goto("/");
+  await page.locator(".builder-settings-summary").click();
+  const sheet = page.getByRole("dialog", { name: "Shot settings" });
+  await sheet.getByRole("button", { name: "Text → Image", exact: true }).click();
+  await sheet.locator(".model-menu-trigger").click();
+  const filter = page.getByRole("searchbox", { name: "Filter models" });
+  await expect(filter).toBeFocused();
+  await expect(page.getByRole("option", { name: /FLUX\.2 Klein 4B/ })).toBeVisible();
+  await filter.fill("seed");
+  await expect(page.getByRole("option", { name: /Seedream 5\.0 Lite/ }).first()).toBeVisible();
+  await expect(page.getByRole("option", { name: /FLUX\.2 Klein 4B/ })).toHaveCount(0);
+  await expect(page.getByRole("listbox", { name: "Model list" })).toBeVisible();
+  const tabBar = (await page.getByRole("navigation", { name: "Studio" }).boundingBox())!;
+  const filterBox = (await filter.boundingBox())!;
+  expect(filterBox.y).toBeGreaterThanOrEqual(0);
+  expect(filterBox.height).toBeGreaterThanOrEqual(44);
+  expect(filterBox.y + filterBox.height).toBeLessThan(tabBar.y);
+});
+
 // #112: an open project's card is a few short rows, not half the screen.
 test("on a phone an open project's card is compact and its prompt actions sit under it", async ({ page }) => {
   await page.goto("/");

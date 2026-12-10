@@ -1776,14 +1776,16 @@ button.history-expand-preview {
 /* The name filter stays at the top of the cream menu and does not scroll away with the list.
    It fills the menu, so a bar rule that narrows other fields cannot shrink it. */
 .history-gallery-pop .field.name-filter,
-.cast-gallery-pick .field.name-filter {
+.cast-gallery-pick .field.name-filter,
+.model-menu-pop .field.name-filter {
   flex: 0 0 auto;
   width: 100%;
   max-width: none;
 }
 
 .history-gallery-pop .field.name-filter:focus,
-.cast-gallery-pick .field.name-filter:focus {
+.cast-gallery-pick .field.name-filter:focus,
+.model-menu-pop .field.name-filter:focus {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
@@ -1791,6 +1793,7 @@ button.history-expand-preview {
 @media (max-width: 860px) {
   .history-gallery-pop .field.name-filter,
   .cast-gallery-pick .field.name-filter,
+  .model-menu-pop .field.name-filter,
   .gallery-pick-trigger {
     min-height: 44px;
     font-size: 16px;
@@ -5536,10 +5539,6 @@ button.history-expand-preview {
   border-radius: 12px;
   background: var(--bg-elevated);
   box-shadow: var(--shadow);
-}
-
-.model-menu-search {
-  width: 100%;
 }
 
 .model-menu-list {

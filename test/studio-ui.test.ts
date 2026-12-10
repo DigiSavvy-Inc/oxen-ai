@@ -709,11 +709,12 @@ describe("model menu filter", () => {
   };
   const seedream = { id: "seedream-4", display_name: "Seedream 4" };
 
-  it("matches id, display name, and description", () => {
+  it("matches the shown name and ignores the description", () => {
     expect(filterModels([flux, kling, seedream], "flux")).toEqual([flux]);
     expect(filterModels([flux, kling, seedream], "2.0")).toEqual([kling]);
-    expect(filterModels([flux, kling, seedream], "text-to-image")).toEqual([flux]);
+    expect(filterModels([flux, kling, seedream], "text-to-image")).toEqual([]);
     expect(filterModels([flux, kling, seedream], "SEEDREAM")).toEqual([seedream]);
+    expect(filterModels([flux, kling, seedream], "black-forest")).toEqual([]);
   });
 
   it("returns the full list when the query is blank", () => {
