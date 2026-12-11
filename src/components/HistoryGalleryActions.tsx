@@ -8,7 +8,7 @@ import {
 import { NAME_FILTER_EMPTY, nameMatches } from "../lib/name-filter";
 import { NameFilterField } from "./NameFilterField";
 
-type Menu = "add" | "set" | "new";
+type Menu = "add" | "set";
 
 export function HistoryGalleryActions({
   items,
@@ -16,10 +16,10 @@ export function HistoryGalleryActions({
   summaries,
   onAdd,
   onCreate,
-  addLabel = "Add to gallery",
+  addLabel = "Gallery",
   placement = "above",
 }: {
-  /** What Add to gallery and New gallery take: the ticked items, or the one being shown. */
+  /** What Gallery and New gallery take: the ticked items, or the one being shown. */
   items: HistoryGalleryItem[];
   /** Given with more than one item, the whole group can also be added in one click. */
   wholeSet?: HistoryGalleryItem[];
@@ -31,6 +31,7 @@ export function HistoryGalleryActions({
 }) {
   const [menu, setMenu] = useState<Menu | null>(null);
   const [query, setQuery] = useState("");
+  const [naming, setNaming] = useState(false);
   const [name, setName] = useState("");
   const [notice, setNotice] = useState<HistoryGalleryNotice | null>(null);
   const [noticeId, setNoticeId] = useState<string | null>(null);
@@ -47,6 +48,7 @@ export function HistoryGalleryActions({
       if (!rootRef.current?.contains(event.target as Node)) {
         setMenu(null);
         setQuery("");
+        setNaming(false);
         setNotice(null);
         setNoticeId(null);
       }
@@ -57,6 +59,7 @@ export function HistoryGalleryActions({
       event.stopPropagation();
       setMenu(null);
       setQuery("");
+      setNaming(false);
       setNotice(null);
       setNoticeId(null);
     }
@@ -72,6 +75,7 @@ export function HistoryGalleryActions({
     setNotice(null);
     setNoticeId(null);
     setQuery("");
+    setNaming(false);
     setMenu((current) => (current === next ? null : next));
   }
 
@@ -94,7 +98,10 @@ export function HistoryGalleryActions({
     const result = await onCreate(trimmed, items);
     setPendingId(null);
     setNotice(result);
-    if (result.kind === "created") setName("");
+    if (result.kind === "created") {
+      setName("");
+      setNaming(false);
+    }
   }
 
   const adding = menu === "add" || menu === "set";
@@ -125,16 +132,6 @@ export function HistoryGalleryActions({
           Add all {setItems.length}
         </button>
       ) : null}
-      <button
-        type="button"
-        className="history-gallery-tool"
-        aria-expanded={menu === "new"}
-        disabled={empty && !showSet}
-        onMouseDown={(event) => event.preventDefault()}
-        onClick={() => open("new")}
-      >
-        New gallery
-      </button>
       {adding ? (
         <div
           className="history-gallery-pop"
@@ -175,53 +172,64 @@ export function HistoryGalleryActions({
               })
             )}
           </div>
-        </div>
-      ) : null}
-      {menu === "new" ? (
-        <form
-          className="history-gallery-pop"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void create(empty ? setItems : items);
-          }}
-        >
-          {noticeText ? (
-            <p className="history-gallery-confirm" role="status">
-              {noticeText}
-            </p>
-          ) : null}
-          <input
-            className="field"
-            value={name}
-            placeholder="Gallery name"
-            aria-label="Gallery name"
-            autoFocus
-            onChange={(event) => setName(event.target.value)}
-          />
-          <div className="history-gallery-new-actions">
-            {!empty ? (
-              <button type="submit" className="prompt-action" disabled={Boolean(pendingId) || !name.trim()}>
-                {pendingId === "new"
-                  ? "Creating…"
-                  : showSet
-                    ? "This one"
-                    : items.length > 1
-                      ? `Create with ${items.length}`
-                      : "Create"}
-              </button>
-            ) : null}
-            {showSet ? (
-              <button
-                type={empty ? "submit" : "button"}
-                className="prompt-action"
-                disabled={Boolean(pendingId) || !name.trim()}
-                onClick={empty ? undefined : () => void create(setItems)}
+          <div className="history-gallery-pin">
+            {naming ? (
+              <form
+                className="history-gallery-new"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void create(empty ? setItems : items);
+                }}
               >
-                All {setItems.length}
+                <input
+                  className="field"
+                  value={name}
+                  placeholder="Gallery name"
+                  aria-label="Gallery name"
+                  autoFocus
+                  onChange={(event) => setName(event.target.value)}
+                />
+                <div className="history-gallery-new-actions">
+                  {!empty ? (
+                    <button type="submit" className="prompt-action" disabled={Boolean(pendingId) || !name.trim()}>
+                      {pendingId === "new"
+                        ? "Creating…"
+                        : showSet
+                          ? "This one"
+                          : items.length > 1
+                            ? `Create with ${items.length}`
+                            : "Create"}
+                    </button>
+                  ) : null}
+                  {showSet ? (
+                    <button
+                      type={empty ? "submit" : "button"}
+                      className="prompt-action"
+                      disabled={Boolean(pendingId) || !name.trim()}
+                      onClick={empty ? undefined : () => void create(setItems)}
+                    >
+                      All {setItems.length}
+                    </button>
+                  ) : null}
+                </div>
+              </form>
+            ) : (
+              <button
+                type="button"
+                role="menuitem"
+                className="history-gallery-choice"
+                disabled={Boolean(pendingId) || (empty && !showSet)}
+                onClick={() => {
+                  setNotice(null);
+                  setNoticeId(null);
+                  setNaming(true);
+                }}
+              >
+                <span className="history-gallery-choice-name">New gallery</span>
               </button>
-            ) : null}
+            )}
           </div>
-        </form>
+        </div>
       ) : null}
     </div>
   );

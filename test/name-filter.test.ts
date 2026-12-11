@@ -37,15 +37,21 @@ describe("name filter on the long menus", () => {
   const field = source("../src/components/NameFilterField.tsx");
   const css = source("../src/index.css");
 
-  it("filters Add to gallery by name and leaves the row click as add", () => {
+  it("filters Gallery by name, leaves the row click as add, and pins New gallery", () => {
+    expect(gallery).toContain('addLabel = "Gallery"');
     expect(gallery).toContain('label="Filter galleries"');
     expect(gallery).toContain("nameMatches(gallery.name, query)");
     expect(gallery).toContain("NAME_FILTER_EMPTY");
     expect(gallery).toContain("onClick={() => void add(gallery.id, incoming)}");
     const filterAt = gallery.indexOf("<NameFilterField");
     const listAt = gallery.indexOf('className="history-gallery-choices"');
+    const pinAt = gallery.indexOf('className="history-gallery-pin"');
+    const newAt = gallery.indexOf(">New gallery<");
     expect(filterAt).toBeGreaterThan(-1);
     expect(filterAt).toBeLessThan(listAt);
+    expect(listAt).toBeLessThan(pinAt);
+    expect(pinAt).toBeLessThan(newAt);
+    expect(gallery).not.toContain('open("new")');
   });
 
   it("filters Add to slot by name and keeps New slot", () => {

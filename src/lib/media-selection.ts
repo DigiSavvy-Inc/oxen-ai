@@ -47,10 +47,6 @@ export function actionLabel(verb: string, targets: ActionTargets): string {
   return targets.fromSelection ? `${verb} ${targets.ids.length}` : verb;
 }
 
-export function addToGalleryLabel(targets: ActionTargets): string {
-  return targets.fromSelection ? `Add ${targets.ids.length} to gallery` : "Add to gallery";
-}
-
 export function addToSlotLabel(targets: ActionTargets): string {
   return targets.fromSelection ? `Add ${targets.ids.length} to slot` : "Add to slot";
 }

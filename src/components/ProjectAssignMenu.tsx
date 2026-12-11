@@ -3,7 +3,7 @@ import type { Generation, ProjectSummary } from "../lib/api";
 import { anyInProject, sharedProjectId, wholeRunNote } from "../lib/project-assign";
 
 /**
- * Add to project (#104), beside Add to gallery. Lists the active profile's projects with the
+ * Add to project (#104), beside Gallery. Lists the active profile's projects with the
  * current one marked, plus Remove from project. Stays open after a choice to say what happened.
  */
 export function ProjectAssignMenu({

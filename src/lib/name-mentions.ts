@@ -591,7 +591,8 @@ export function namePickerChoices(query: string, galleries: readonly NameCatalog
     const key = gallery.handle.toLowerCase();
     if (seen.has(key)) return [];
     seen.add(key);
-    if (q && !key.includes(q)) return [];
+    const title = (gallery.name || gallery.handle).toLowerCase();
+    if (q && !key.includes(q) && !title.includes(q)) return [];
     const cover = gallery.items[0];
     return [
       {

@@ -16,7 +16,6 @@ import {
 import {
   actionLabel,
   actionTargets,
-  addToGalleryLabel,
   pickedInGroup,
   prunePicked,
   selectionInsideGroup,
@@ -62,12 +61,10 @@ describe("selection in an opened group", () => {
     expect(actionLabel("Delete", two)).toBe("Delete 2");
     expect(actionLabel("Download", two)).toBe("Download 2");
     expect(actionLabel("Attach", two)).toBe("Attach 2");
-    expect(addToGalleryLabel(two)).toBe("Add 2 to gallery");
     expect(selectionSummary(two, 4)).toBe("2 of 4 selected");
 
     const shown = actionTargets(group, [], "a1");
     expect(actionLabel("Delete", shown)).toBe("Delete");
-    expect(addToGalleryLabel(shown)).toBe("Add to gallery");
     expect(selectionSummary(shown, 4)).toBe("This image");
     expect(selectionSummary(shown, 2, "video")).toBe("This video");
     expect(selectionSummary(shown, 2, "audio")).toBe("This clip");
@@ -128,7 +125,8 @@ describe("selection in an opened group", () => {
     expect(bar).toContain("actionTargets(");
     expect(bar).toContain("Select all {items.length}");
     expect(bar).toContain("Clear");
-    expect(bar).toContain("addToGalleryLabel(targets)");
+    expect(bar).toContain("<HistoryGalleryActions");
+    expect(source("../src/components/HistoryGalleryActions.tsx")).toContain('addLabel = "Gallery"');
     expect(bar).toContain('actionLabel("Download", targets)');
     expect(bar).toContain('actionLabel("Delete", targets)');
     expect(bar).toContain("<DeleteMenu");

@@ -152,6 +152,25 @@ describe("name mentions", () => {
     expect(plan.files).toEqual([]);
   });
 
+  it("matches a slot by its name or its handle", () => {
+    const slot: NameCatalogGallery = {
+      id: "slot",
+      name: "On set",
+      handle: "Maya",
+      take: 1,
+      items: [],
+      source: "slot",
+      note: "warm",
+    };
+    expect(namePickerChoices("on", [slot]).map((choice) => choice.token)).toEqual(["@Maya"]);
+    expect(namePickerChoices("may", [slot])[0]).toMatchObject({
+      token: "@Maya",
+      title: "On set",
+      handle: "Maya",
+      source: "slot",
+    });
+  });
+
   it("lists handles, and labels once a dot is typed", () => {
     expect(namePickerChoices("", [maya, loft]).map((choice) => choice.token)).toEqual(["@Maya", "@Loft"]);
     expect(namePickerChoices("lof", [maya, loft]).map((choice) => choice.token)).toEqual(["@Loft"]);

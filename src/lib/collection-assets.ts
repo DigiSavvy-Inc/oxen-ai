@@ -88,7 +88,7 @@ export function assetDraftItems(assets: readonly CollectionAsset[]): GalleryDraf
   }));
 }
 
-/** What Add to gallery takes. */
+/** What Gallery takes. */
 export function assetGalleryItems(assets: readonly CollectionAsset[]): HistoryGalleryItem[] {
   return assets.map((asset) => ({
     id: asset.key,

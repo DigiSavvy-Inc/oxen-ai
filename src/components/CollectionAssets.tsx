@@ -45,7 +45,7 @@ export type CollectionAssetsProps = {
   collectionId: string;
   /** A page already in hand. It is shown at once and the first load is skipped. */
   initialPage?: CollectionAssetsPage;
-  /** Galleries for the Add to gallery menu. */
+  /** Galleries for the Gallery menu. */
   summaries: GallerySummary[];
   onOpenGallery: (galleryId: string) => void;
   /** Downloads the ticked files, in the order shown. Download is left out without it. */

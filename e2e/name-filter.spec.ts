@@ -12,7 +12,7 @@ const GALLERIES = [
   "Grace 2",
 ];
 
-test("a name filter narrows Add to gallery and Add to slot, and a click still adds", async ({ page }) => {
+test("a name filter narrows Gallery and Add to slot, and a click still adds", async ({ page }) => {
   await page.goto("/");
   for (const name of GALLERIES) await makeGallery(page, name, []);
   // Slot handles must not collide with a gallery handle, so none of these is a gallery name.
@@ -22,12 +22,13 @@ test("a name filter narrows Add to gallery and Add to slot, and a click still ad
   await panel.getByRole("checkbox", { name: "Select image" }).first().check();
   await expect(panel.getByText("1 selected")).toBeVisible();
 
-  await panel.getByRole("button", { name: "Add to gallery", exact: true }).click();
-  const galleries = panel.getByRole("menu", { name: "Add to gallery" });
+  await panel.getByRole("button", { name: "Gallery", exact: true }).click();
+  const galleries = panel.getByRole("menu", { name: "Gallery" });
   const galleryFilter = galleries.getByRole("searchbox", { name: "Filter galleries" });
   await expect(galleryFilter).toBeFocused();
   await galleryFilter.fill("jen");
-  await expect(galleries.getByRole("menuitem")).toHaveCount(3);
+  await expect(galleries.getByRole("menuitem", { name: "New gallery", exact: true })).toBeVisible();
+  await expect(galleries.getByRole("menuitem")).toHaveCount(4);
   await expect(galleries.getByRole("menuitem", { name: "Jennalise - Kimono", exact: true })).toBeVisible();
   await expect(galleries.getByRole("menuitem", { name: "Jennalise 2", exact: true })).toBeVisible();
   await expect(galleries.getByRole("menuitem", { name: "Jennalise", exact: true })).toBeVisible();
@@ -49,7 +50,8 @@ test("a name filter narrows Add to gallery and Add to slot, and a click still ad
   }
   await galleryFilter.fill("zzzz");
   await expect(galleries.getByText("No match", { exact: true })).toBeVisible();
-  await expect(galleries.getByRole("menuitem")).toHaveCount(0);
+  await expect(galleries.getByRole("menuitem", { name: "New gallery", exact: true })).toBeVisible();
+  await expect(galleries.getByRole("menuitem")).toHaveCount(1);
   await galleryFilter.fill("grace");
   await galleries.getByRole("menuitem", { name: "Grace Beach", exact: true }).click();
   await expect(galleries).toBeVisible();

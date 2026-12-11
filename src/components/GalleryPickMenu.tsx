@@ -12,7 +12,7 @@ export type GalleryPickOption = {
 
 /**
  * Choose a gallery. The closed control shows the current choice. Open, it is the same
- * cream menu as Add to gallery: a name filter, then the galleries. Picking a row only
+ * cream menu as Gallery: a name filter, then the galleries. Picking a row only
  * sets the value. Copy, move, and import still use that value as they did.
  */
 export function GalleryPickMenu({

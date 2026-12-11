@@ -10,7 +10,7 @@ import {
 import { NameFilterField } from "./NameFilterField";
 
 /**
- * Add to slot, beside Add to gallery. The menu lists the slots usable right now and New slot…,
+ * Add to slot, beside Gallery. The menu lists the slots usable right now and New slot…,
  * and stays open after a choice to say how many went in.
  */
 export function SlotAddActions({

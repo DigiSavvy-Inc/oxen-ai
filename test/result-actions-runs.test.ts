@@ -52,7 +52,7 @@ describe("ResultActions", () => {
   it("puts Download last, as an icon button, with Download all only for a set", () => {
     const html = actions(done);
     expect(html).toContain('aria-label="Download"');
-    expect(html.lastIndexOf("Add to gallery")).toBeLessThan(html.indexOf('aria-label="Download"'));
+    expect(html.lastIndexOf(">Gallery<")).toBeLessThan(html.indexOf('aria-label="Download"'));
     expect(html).not.toContain("Download all");
     const second = gen({ id: "b", resultUrl: "https://studio.example/b.png", batchId: "x" });
     expect(actions(done, [done, second])).toContain('aria-label="Download all 2 completed"');

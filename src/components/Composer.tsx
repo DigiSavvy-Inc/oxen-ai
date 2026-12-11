@@ -2128,7 +2128,7 @@ export function Composer(props: Props) {
                 const kind = noteOnly ? "note" : (choice?.kind ?? item?.kind ?? "image");
                 const preview = noteOnly ? choice?.note || "" : choice?.preview || item?.preview || "";
                 const label = choice
-                  ? `${choice.token} · ${choice.title}`
+                  ? `${choice.title} ${choice.token}`
                   : `${tokenForItem(mentionSource, item!, index)} · ${item!.name}`;
                 return (
                   <button
@@ -2138,6 +2138,7 @@ export function Composer(props: Props) {
                     role="option"
                     aria-selected={activeMention === index}
                     data-mention-kind={kind}
+                    data-mention-source={choice?.source}
                     className={`mention-option${activeMention === index ? " is-hot" : ""}`}
                     onPointerMove={(event) => {
                       if (event.movementX === 0 && event.movementY === 0) return;
@@ -2173,8 +2174,15 @@ export function Composer(props: Props) {
                     ) : (
                       <span className="pill">{kind.slice(0, 3).toUpperCase()}</span>
                     )}
-                    <span>
-                      {label}
+                    <span className="mention-choice">
+                      {choice ? (
+                        <>
+                          <span className="mention-choice-name">{choice.title}</span>
+                          <span className="mention-choice-handle">{choice.token}</span>
+                        </>
+                      ) : (
+                        label
+                      )}
                       {choice ? <span className="pill mention-source">{nameSourceLabel(choice.source)}</span> : null}
                     </span>
                   </button>

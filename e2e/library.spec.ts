@@ -152,7 +152,7 @@ test("All assets shows each file of a collection once, with the selection bar", 
   await grid.getByRole("checkbox", { name: "Select assetsone-1.png" }).check();
   await grid.getByRole("checkbox", { name: "Select assetstwo-1.png" }).check();
   await expect(grid.getByText("2 selected")).toBeVisible();
-  for (const name of ["Download", "Attach", "Clear", "Add to gallery", "Add to slot", "Delete the selected files"]) {
+  for (const name of ["Download", "Attach", "Clear", "Gallery", "Add to slot", "Delete the selected files"]) {
     await expect(grid.getByRole("button", { name, exact: true })).toBeVisible();
   }
   await grid.getByRole("button", { name: "Clear", exact: true }).click();

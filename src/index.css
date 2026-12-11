@@ -1708,11 +1708,27 @@ button.history-expand-preview {
 }
 
 .history-gallery-choices {
+  flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+/* New gallery stays under the scrolling list. The filter stays above it. */
+.history-gallery-pin {
+  flex: 0 0 auto;
+  margin-top: 2px;
+  border-top: 1px solid var(--border);
+  padding-top: 4px;
+  background: var(--neutral-1);
+}
+
+.history-gallery-new {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
 
 .history-gallery-choice {
@@ -1805,7 +1821,7 @@ button.history-expand-preview {
   }
 }
 
-/* Add to slot sits right after Add to gallery instead of taking the free space. */
+/* Add to slot sits right after Gallery instead of taking the free space. */
 .history-gallery-tools.history-slot-tools,
 .history-gallery-tools.history-project-tools {
   flex: 0 1 auto;
@@ -7515,8 +7531,24 @@ select.attach-role {
   color: var(--text);
 }
 
+.mention-choice {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.mention-choice-name {
+  font-weight: 600;
+}
+
+.mention-choice-handle {
+  color: var(--text-muted);
+}
+
 .mention-source {
-  margin-left: 6px;
+  margin-left: 0;
 }
 
 .slide-backdrop {

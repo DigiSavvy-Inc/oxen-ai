@@ -11,7 +11,6 @@ import type { DeleteScope } from "../lib/media-delete";
 import {
   actionLabel,
   actionTargets,
-  addToGalleryLabel,
   addToSlotLabel,
   selectionSummary,
 } from "../lib/media-selection";
@@ -173,7 +172,6 @@ export function HistoryGroupBar({
         <HistoryGalleryActions
           items={historyItemsForGallery(targetItems)}
           wholeSet={targets.fromSelection ? undefined : historyItemsForGallery(items)}
-          addLabel={addToGalleryLabel(targets)}
           summaries={summaries}
           onAdd={onAdd}
           onCreate={onCreate}

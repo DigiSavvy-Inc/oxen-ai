@@ -329,13 +329,13 @@ describe("CollectionAssetsBar markup", () => {
 
   it("has the past-work controls in their order, with Clear right after Attach", () => {
     const html = renderBar(true);
-    const order = ["2 selected", ">Download<", ">Attach<", ">Clear<", ">Add to gallery<", ">Add to slot<", ">Delete<"];
+    const order = ["2 selected", ">Download<", ">Attach<", ">Clear<", ">Gallery<", ">Add to slot<", ">Delete<"];
     const at = order.map((text) => html.indexOf(text));
     expect(at.every((index) => index >= 0)).toBe(true);
     expect([...at].sort((a, b) => a - b)).toEqual(at);
   });
 
-  it("opens Add to gallery and Add to slot downward, and Delete is the one menu", () => {
+  it("opens Gallery and Add to slot downward, and Delete is the one menu", () => {
     const html = renderBar(true);
     expect(html).toContain('class="history-gallery-tools is-below"');
     expect(html).toContain('class="history-gallery-tools history-slot-tools is-below"');
