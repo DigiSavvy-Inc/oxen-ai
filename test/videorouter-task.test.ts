@@ -92,13 +92,28 @@ describe("the task in the request", () => {
     expect(providerJobRecord(parsed.job).omni_reference_task_type).toBe("extend");
   });
 
-  it("edit sends neither length nor frame: the clip sets both", () => {
+  it("edit omits length and sends the aspect the catalog offered", () => {
     const parsed = job("edit", ["https://studio.test/a.mp4"]);
     if (!parsed.ok) throw new Error(parsed.message);
     const body = videoRouterBody(parsed.job, {});
     expect(body.task_type).toBe("edit");
     expect(body).not.toHaveProperty("duration_secs");
-    expect(body).not.toHaveProperty("aspect_ratio");
+    expect(body.aspect_ratio).toBe("16:9");
+    const auto = providerJobFromBody(
+      {
+        mode: "video-to-video",
+        model: "fal/seedance-2.5",
+        prompt: "go on",
+        duration: 6,
+        aspect_ratio: "auto",
+        videos: ["https://studio.test/a.mp4"],
+        omni_reference_task_type: "edit",
+      },
+      { label: "VideoRouter", kinds: ["video"], maxCount: 4 },
+    );
+    if (!auto.ok) throw new Error(auto.message);
+    expect(videoRouterBody(auto.job, {}).aspect_ratio).toBe("auto");
+    expect(videoRouterBody(auto.job, {})).not.toHaveProperty("duration_secs");
   });
 
   it("auto sends no task_type, so the model keeps its own default", () => {

@@ -69,7 +69,7 @@ import { prependMissingBindings, referenceBindingText, referenceRoleTitle } from
 import { GALLERY_ITEM_DRAG_TYPE, dropCandidates, galleryItemsForDrop, isGalleryItemDrag } from "../lib/gallery-attach";
 import { namePickerChoices, nameSourceLabel, type NameCatalogGallery, type NameHover, type NamePickerChoice } from "../lib/name-mentions";
 import { acceptedMediaKinds, fileAcceptValue, mediaKindPhrase, attachKindCap } from "../lib/library-refs";
-import { aspectCatalog, aspectSelectOptions } from "../lib/params";
+import { aspectOptionLabel, aspectSelectOptions, composerAspectRatios } from "../lib/params";
 import {
   durationFieldValue,
   durationToSend,
@@ -506,19 +506,23 @@ export function Composer(props: Props) {
       props.referenceTask &&
       props.controls.durationLock.tasks.includes(props.referenceTask),
   );
-  const aspectOptions = aspectSelectOptions(
-    aspectCatalog(props.controls, props.mode),
-    lockedAspect ?? props.aspectRatio,
-  );
+  const aspectProvider = props.provider ?? "oxen";
+  const aspectListed = composerAspectRatios(props.controls, props.mode, aspectProvider);
+  const aspectOptions =
+    aspectProvider === "oxen"
+      ? aspectSelectOptions(aspectListed, lockedAspect ?? props.aspectRatio)
+      : aspectListed;
   const taskHintBase = showReferenceTask
     ? referenceTaskHint(props.referenceTask, props.controls?.outputFormat)
     : null;
   const taskHintLocked = taskHintBase && durationLocked ? `${taskHintBase} Length stays on Auto.` : taskHintBase;
   const taskHint = taskHintLocked && props.taskNote ? `${taskHintLocked} ${props.taskNote}` : taskHintLocked;
   const showAspect =
-    props.mode === "text-to-audio" || props.controls?.frames
-      ? Boolean(props.controls?.aspectRatios && props.controls.aspectRatios.length > 0)
-      : aspectOptions.length > 0;
+    aspectProvider === "oxen"
+      ? props.mode === "text-to-audio" || props.controls?.frames
+        ? Boolean(props.controls?.aspectRatios && props.controls.aspectRatios.length > 0)
+        : aspectOptions.length > 0
+      : aspectListed.length > 0;
   const durationControl =
     props.mode && modeIsVideo(props.mode) ? (props.controls?.duration ?? null) : null;
   const shotSummary = settingsSummary({
@@ -2425,7 +2429,7 @@ export function Composer(props: Props) {
               >
                 {aspectOptions.map((ratio) => (
                   <option key={ratio} value={ratio}>
-                    {ratio}
+                    {aspectOptionLabel(ratio)}
                   </option>
                 ))}
               </select>

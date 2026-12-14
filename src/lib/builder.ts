@@ -20,7 +20,10 @@ export function settingsSummary(input: {
   const parts = [input.model];
   const length = input.length?.trim();
   if (length) parts.push(/^\d+(\.\d+)?$/.test(length) ? `${length}s` : length === "auto" ? "Auto" : length);
-  if (input.aspect?.trim()) parts.push(input.aspect.trim());
+  if (input.aspect?.trim()) {
+    const aspect = input.aspect.trim();
+    parts.push(aspect === "auto" ? "Auto" : aspect);
+  }
   if (input.outputs) parts.push(`${input.outputs}×`);
   return parts.join(" · ");
 }

@@ -100,10 +100,18 @@ export type VideoRouterModel = {
     generate_audio?: boolean;
     /** `auto`: takes `duration_secs: "auto"` (Seedance rows on atlascloud and fal, 2026-12-09). */
     duration_secs?: { min?: number; max?: number; step?: number; auto?: boolean } | null;
-    aspect_ratios?: string[] | null;
-    reference_aspect_ratios?: string[] | null;
+    /**
+     * Ratios the host schema allows. A string array is used as given (`"auto"` only when listed).
+     * Some rows use the duration shape: `{ values, auto }`, where `auto: true` adds `"auto"`.
+     */
+    aspect_ratios?: VideoRouterAspectList;
+    /** Reference-to-video and edit. Same shapes as `aspect_ratios`. Null means the row did not say. */
+    reference_aspect_ratios?: VideoRouterAspectList;
   } | null;
 };
+
+/** Catalog aspect list: the strings themselves, or `{ values, auto }` like `duration_secs`. */
+export type VideoRouterAspectList = string[] | { values?: string[] | null; auto?: boolean } | null;
 
 /** What `task_type` can ask of a model besides its default: change or continue the reference video. */
 export type VideoRouterTask = "extend" | "edit";
@@ -147,7 +155,16 @@ export type VideoRouterControls = {
   resolutions: string[] | null;
   /** `auto`: the model can pick the length itself (not with a reference video). */
   duration: { min: number; max: number; step: number; auto?: boolean } | null;
+  /**
+   * Text-to-video and image ratios from `capabilities.aspect_ratios`. Null when the row
+   * does not list any. `"auto"` is included only when that list (or `auto: true`) says so.
+   */
   aspectRatios: string[] | null;
+  /**
+   * Reference-to-video and edit ratios from `capabilities.reference_aspect_ratios`.
+   * Null when the row lists none. The text-to-video / image list is used instead.
+   */
+  referenceAspectRatios?: string[] | null;
   generateAudio: boolean;
   startImage: boolean;
   endImage: boolean;
@@ -252,8 +269,36 @@ export function imageSizeFields(option: string | null | undefined): Record<strin
 }
 
 /**
- * Image and audio models list no capabilities, so they get no controls beyond what their rate card
- * names: an image model gets the sizes its rates are keyed by (`imageSizeOptions`). Audio has none.
+ * Ratios a model row actually lists. Absent, empty, or an unknown shape is null.
+ * `"auto"` is kept when the list includes it, and added when the row sets `auto: true`.
+ * It is never added on its own.
+ */
+export function videoRouterAspectRatios(raw: unknown): string[] | null {
+  if (raw == null) return null;
+  let values: unknown[] | null = null;
+  let auto = false;
+  if (Array.isArray(raw)) values = raw;
+  else if (typeof raw === "object") {
+    const record = raw as { values?: unknown; auto?: unknown };
+    if (Array.isArray(record.values)) values = record.values;
+    else if (record.auto === true) values = [];
+    else return null;
+    auto = record.auto === true;
+  } else return null;
+  const ratios: string[] = [];
+  for (const item of values) {
+    if (typeof item !== "string") continue;
+    const trimmed = item.trim();
+    if (!trimmed || ratios.includes(trimmed)) continue;
+    ratios.push(trimmed);
+  }
+  if (auto && !ratios.includes("auto")) ratios.unshift("auto");
+  return ratios.length > 0 ? ratios : null;
+}
+
+/**
+ * Image models get the sizes their rate card prices (`imageSizeOptions`), plus aspect
+ * ratios when the row lists them. Audio has neither. Video reads capabilities.
  */
 export function controlsFromVideoRouterModel(model: VideoRouterModel): VideoRouterControls {
   const kind = modelKind(model);
@@ -289,7 +334,8 @@ export function controlsFromVideoRouterModel(model: VideoRouterModel): VideoRout
       min != null && max != null && max >= min
         ? { min, max, step: step != null && step > 0 ? step : 1, ...(span?.auto === true ? { auto: true } : {}) }
         : null,
-    aspectRatios: Array.isArray(caps.aspect_ratios) && caps.aspect_ratios.length > 0 ? [...caps.aspect_ratios] : null,
+    aspectRatios: videoRouterAspectRatios(caps.aspect_ratios),
+    referenceAspectRatios: videoRouterAspectRatios(caps.reference_aspect_ratios),
     generateAudio: caps.generate_audio === true,
     startImage: caps.start_image_url === true,
     endImage: caps.end_image_url === true,
@@ -317,15 +363,16 @@ export function providerRouting(settings: ProviderSettings): { allow_fallbacks: 
 /** One VideoRouter job body (the same body prices a quote). References must be https URLs. */
 export function videoRouterBody(job: ProviderJob, settings: ProviderSettings): Record<string, unknown> {
   const body: Record<string, unknown> = { model: job.model.trim(), prompt: job.prompt.trim() };
-  // Edit keeps the clip's length and frame, so it sends neither; extend reads duration_secs as the
-  // seconds to add.
+  // Edit keeps the clip's length, so it sends no duration; extend reads duration_secs as the
+  // seconds to add. Aspect goes out whenever the job has one, including edit: the composer
+  // only sets it when that model's catalog lists it (and "auto" only when the row offers it).
   const edit = job.taskType === "edit";
   if (job.taskType) body.task_type = job.taskType;
   // "auto" holds the longest clip's price while it renders and bills the length the model picks.
   if (!edit && job.autoDuration) body.duration_secs = "auto";
   else if (!edit && job.durationSecs != null && Number.isFinite(job.durationSecs)) body.duration_secs = job.durationSecs;
   if (job.resolution) body.resolution = job.resolution;
-  if (!edit && job.aspectRatio) body.aspect_ratio = job.aspectRatio;
+  if (job.aspectRatio) body.aspect_ratio = job.aspectRatio;
   if (typeof job.generateAudio === "boolean") body.generate_audio = job.generateAudio;
   if (job.startImageUrl) body.start_image_url = job.startImageUrl;
   if (job.endImageUrl) body.end_image_url = job.endImageUrl;

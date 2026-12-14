@@ -24,6 +24,24 @@ export function aspectSelectOptions(catalog: string[], current: string): string[
   return [current, ...catalog];
 }
 
+/** Menu label for a catalog ratio. `auto` is the value the host accepts; the control reads Auto. */
+export function aspectOptionLabel(ratio: string): string {
+  return ratio === "auto" ? "Auto" : ratio;
+}
+
+/**
+ * Ratios the Aspect control lists. VideoRouter lists only what that model's catalog offers.
+ * Oxen keeps its fallback list when a schema names none.
+ */
+export function composerAspectRatios(
+  controls: { aspectRatios?: string[] | null } | null | undefined,
+  mode: GenerationMode | null,
+  provider: string,
+): string[] {
+  if (provider !== "oxen") return controls?.aspectRatios?.length ? controls.aspectRatios : [];
+  return aspectCatalog(controls, mode);
+}
+
 export function takeStagedOfKind<T extends { kind: MediaKind }>(
   items: T[],
   kind: MediaKind,

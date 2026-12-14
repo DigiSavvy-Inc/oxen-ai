@@ -288,11 +288,11 @@ export function providerModelEntries(models: readonly VideoRouterControls[], mod
     });
 }
 
-/** Controls with nothing to set: an audio model, or an image model in Text → Image. */
-function plainControls(controls: VideoRouterControls, slots: MediaSlot[]): ModelControls {
+/** Controls with nothing the rate card names. Aspect is the catalog list, or null when the row has none. */
+function plainControls(controls: VideoRouterControls, slots: MediaSlot[], aspectRatios: string[] | null): ModelControls {
   return {
     modelId: controls.modelId,
-    aspectRatios: null,
+    aspectRatios,
     duration: null,
     seed: false,
     generateAudio: false,
@@ -328,14 +328,29 @@ export function providerDurationControl(duration: VideoRouterControls["duration"
 }
 
 /**
+ * Aspect choices for this mode, from the catalog only.
+ * Reference-to-video and video edit use `referenceAspectRatios` when that list has entries.
+ * Otherwise the text-to-video or image list is used. Null when the row offers none.
+ */
+export function providerAspectRatios(
+  controls: Pick<VideoRouterControls, "aspectRatios"> & { referenceAspectRatios?: string[] | null },
+  mode: GenerationMode | null,
+): string[] | null {
+  const referenceMode = mode === "reference-to-video" || mode === "video-to-video";
+  const reference = controls.referenceAspectRatios;
+  if (referenceMode && reference && reference.length > 0) return reference;
+  return controls.aspectRatios && controls.aspectRatios.length > 0 ? controls.aspectRatios : null;
+}
+
+/**
  * The composer's controls for a VideoRouter model, in the shape Oxen models use, so the existing
  * toolbar shows resolution, duration, aspect ratio, audio, frames, and reference slots. Price comes
- * from the quote, not from schema pricing. Image and audio models list no capabilities: an image
- * model shows its rate-card resolutions and, in Image → Image, a required image slot; an audio
- * model shows nothing beyond the prompt (and the voice, for speech).
+ * from the quote, not from schema pricing. An image model shows its rate-card resolutions, the
+ * aspect ratios its row lists, and, in Image → Image, a required image slot. An audio model shows
+ * nothing beyond the prompt (and the voice, for speech).
  */
 export function providerModelControls(controls: VideoRouterControls, mode: GenerationMode | null = null): ModelControls {
-  if (isAudioModel(controls)) return plainControls({ ...controls, resolutions: null }, []);
+  if (isAudioModel(controls)) return plainControls({ ...controls, resolutions: null }, [], null);
   if (controlsKind(controls) === "image") {
     const slots: MediaSlot[] =
       mode === "image-to-image"
@@ -350,7 +365,7 @@ export function providerModelControls(controls: VideoRouterControls, mode: Gener
             },
           ]
         : [];
-    return plainControls(controls, slots);
+    return plainControls(controls, slots, providerAspectRatios(controls, mode));
   }
   const refs = controls.references;
   const slots: MediaSlot[] = [];
@@ -366,7 +381,7 @@ export function providerModelControls(controls: VideoRouterControls, mode: Gener
   const frames = controls.startImage || controls.endImage;
   return {
     modelId: controls.modelId,
-    aspectRatios: controls.aspectRatios,
+    aspectRatios: providerAspectRatios(controls, mode),
     duration: providerDurationControl(controls.duration),
     seed: false,
     generateAudio: controls.generateAudio,

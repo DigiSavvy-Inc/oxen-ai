@@ -7,6 +7,7 @@ import {
   elsewhereLabel,
   generationProviderText,
   providerChoices,
+  providerAspectRatios,
   providerModelControls,
   providerModelEntries,
   providerModelPrice,
@@ -153,6 +154,25 @@ describe("VideoRouter models in the composer", () => {
       ["audio", 1],
     ]);
     expect(providerModelControls(TEXT_ONLY)).toMatchObject({ slots: [], frames: null, mentions: false });
+  });
+
+  it("uses the catalog aspect list, and the reference list when that mode has one", () => {
+    const withAuto = {
+      ...TEXT_ONLY,
+      aspectRatios: ["16:9", "9:16", "1:1"],
+      referenceAspectRatios: ["auto", "16:9"],
+    };
+    expect(providerAspectRatios(withAuto, "text-to-video")).toEqual(["16:9", "9:16", "1:1"]);
+    expect(providerAspectRatios(withAuto, "reference-to-video")).toEqual(["auto", "16:9"]);
+    expect(providerAspectRatios(withAuto, "video-to-video")).toEqual(["auto", "16:9"]);
+    expect(providerModelControls(withAuto, "video-to-video").aspectRatios).toEqual(["auto", "16:9"]);
+    // No reference list: edit and reference keep the ratios the row does list.
+    expect(providerAspectRatios({ ...withAuto, referenceAspectRatios: null }, "video-to-video")).toEqual([
+      "16:9",
+      "9:16",
+      "1:1",
+    ]);
+    expect(providerAspectRatios({ ...TEXT_ONLY, aspectRatios: null }, "text-to-video")).toBeNull();
   });
 });
 
@@ -321,6 +341,12 @@ describe("provider switch for images and audio", () => {
       resolution: ["1K", "2K"],
       aspectRatios: null,
     });
+    const withAspect = providerModelControls(
+      { ...IMAGE_MODEL, modelId: "img-edit", aspectRatios: ["auto", "1:1", "16:9"] },
+      "image-to-image",
+    );
+    expect(withAspect.aspectRatios).toEqual(["auto", "1:1", "16:9"]);
+    expect(withAspect.slots).toHaveLength(1);
     const i2i = providerModelControls(IMAGE_MODEL, "image-to-image");
     expect(i2i.slots).toEqual([
       // The model list states no limit, so Studio's own per-job cap applies.

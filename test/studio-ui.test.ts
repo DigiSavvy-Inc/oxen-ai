@@ -74,6 +74,8 @@ import { defaultModelChoices, filterModels, generationCountForModelChange, group
 import {
   aspectCatalog,
   aspectSelectOptions,
+  aspectOptionLabel,
+  composerAspectRatios,
   preferredAspectRatio,
   resolveEnqueueAspectRatio,
   takeStagedOfKind,
@@ -1400,6 +1402,14 @@ describe("composer params across jobs and models", () => {
       "9:16",
     ]);
     expect(aspectCatalog(null, "text-to-video")).toEqual(["16:9", "9:16", "1:1"]);
+    expect(composerAspectRatios({ aspectRatios: ["auto", "16:9"] }, "text-to-image", "videorouter")).toEqual([
+      "auto",
+      "16:9",
+    ]);
+    expect(composerAspectRatios({ aspectRatios: null }, "text-to-image", "videorouter")).toEqual([]);
+    expect(composerAspectRatios(null, "text-to-video", "oxen")).toEqual(["16:9", "9:16", "1:1"]);
+    expect(aspectOptionLabel("auto")).toBe("Auto");
+    expect(aspectOptionLabel("16:9")).toBe("16:9");
     expect(aspectSelectOptions(["16:9", "9:16"], "1:1")).toEqual(["1:1", "16:9", "9:16"]);
     expect(aspectSelectOptions(["16:9", "9:16"], "9:16")).toEqual(["16:9", "9:16"]);
   });
@@ -2182,7 +2192,8 @@ describe("Flux 3 Video composer", () => {
     const text = markup("text-to-video");
     expect(text).toContain("720p");
     expect(text).toContain("1080p");
-    expect(text).toContain(">auto<");
+    expect(text).toContain('value="auto"');
+    expect(text).toContain(">Auto<");
     expect(text).toContain("Audio");
     expect(text).toContain("Draft");
     expect(text).toContain('aria-label="Safety tolerance"');

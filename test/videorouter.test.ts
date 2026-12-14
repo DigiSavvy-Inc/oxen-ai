@@ -29,6 +29,7 @@ import {
   quoteFromEstimate,
   resetVideoRouterModelCache,
   videoModelsFromList,
+  videoRouterAspectRatios,
   videoRouterBody,
   videoRouterErrorText,
   videoRouterHost,
@@ -123,9 +124,43 @@ describe("VideoRouter models", () => {
     expect(controls.resolutions).toBeNull();
     expect(controls.duration).toBeNull();
     expect(controls.aspectRatios).toBeNull();
+    expect(controls.referenceAspectRatios).toBeNull();
     expect(controls.references).toBeNull();
     expect(controls.startImage).toBe(false);
     expect(controls.rates).toEqual({ "*": 0.05 });
+  });
+
+  it("keeps auto only when the catalog lists it, for image, video, and edit rows", () => {
+    expect(videoRouterAspectRatios(["16:9", "9:16"])).toEqual(["16:9", "9:16"]);
+    expect(videoRouterAspectRatios(["auto", "16:9", "9:16"])).toEqual(["auto", "16:9", "9:16"]);
+    expect(videoRouterAspectRatios({ values: ["1:1", "16:9"], auto: true })).toEqual(["auto", "1:1", "16:9"]);
+    expect(videoRouterAspectRatios({ values: ["1:1"], auto: false })).toEqual(["1:1"]);
+    expect(videoRouterAspectRatios({ values: [], auto: true })).toEqual(["auto"]);
+    expect(videoRouterAspectRatios([])).toBeNull();
+    expect(videoRouterAspectRatios(null)).toBeNull();
+    expect(videoRouterAspectRatios({ min: 1 })).toBeNull();
+
+    const image = controlsFromVideoRouterModel({
+      id: "openai/gpt-image-2-edit",
+      type: "image",
+      endpoint: "/v1/images",
+      pricing: { unit: "image", rates: { "1K/standard": 0.04 } },
+      capabilities: { aspect_ratios: ["auto", "1:1", "16:9"] },
+    });
+    expect(image.aspectRatios).toEqual(["auto", "1:1", "16:9"]);
+
+    const edit = controlsFromVideoRouterModel({
+      id: "wavespeed/wan-3.0-edit",
+      type: "video",
+      endpoint: "/v1/videos",
+      pricing: { unit: "second", rates: { "720p": 0.2 } },
+      capabilities: {
+        aspect_ratios: ["16:9", "9:16"],
+        reference_aspect_ratios: ["auto", "16:9"],
+      },
+    });
+    expect(edit.aspectRatios).toEqual(["16:9", "9:16"]);
+    expect(edit.referenceAspectRatios).toEqual(["auto", "16:9"]);
   });
 });
 

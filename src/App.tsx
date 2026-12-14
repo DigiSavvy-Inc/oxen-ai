@@ -2123,7 +2123,7 @@ export default function App() {
     }
     if (resolution) body.resolution = resolution;
     if (vrTaskSupport === "task") body.omni_reference_task_type = vrTask;
-    if (controls.aspectRatios?.length) body.aspect_ratio = aspectRatio;
+    if (controls.aspectRatios?.includes(aspectRatio)) body.aspect_ratio = aspectRatio;
     if (controls.generateAudio) body.generate_audio = generateAudio;
     const local = "local";
     if (refs.first) body.first_frame = local;
@@ -4500,11 +4500,11 @@ export default function App() {
       if (onPromptList.length > 0) {
         payload.prompts = onPromptList.map((item) => ({ id: item.id, name: item.name }));
       }
-      const sendAspect =
-        mode !== "text-to-audio" ||
-        Boolean(controls?.aspectRatios && controls.aspectRatios.length > 0);
       const task = controls?.referenceTask?.includes(referenceTask) ? referenceTask : undefined;
-      if (sendAspect) {
+      if (activeProvider !== "oxen") {
+        // Only a ratio this model's catalog lists. No fallback list, and no "auto" unless it is one of them.
+        if (controls?.aspectRatios?.includes(aspectRatio)) payload.aspect_ratio = aspectRatio;
+      } else if (mode !== "text-to-audio" || Boolean(controls?.aspectRatios && controls.aspectRatios.length > 0)) {
         const lockedAspect = applyControlLock(controls?.aspectLock, task, aspectRatio);
         const chosen = lockedAspect == null || lockedAspect === "" ? aspectRatio : String(lockedAspect);
         payload.aspect_ratio = seedanceReferenceVideoRatio(model, videos.length, chosen);
