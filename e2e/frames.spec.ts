@@ -409,11 +409,11 @@ test("selecting a finished run stays paused until play, and switching stops it",
     .poll(() => selected.evaluate((video: { autoplay: boolean; paused: boolean }) => [video.autoplay, video.paused]))
     .toEqual([false, true]);
 
-  await selected.evaluate((video: HTMLVideoElement) => video.play());
-  await expect.poll(() => selected.evaluate((video: HTMLVideoElement) => video.paused)).toBe(false);
+  await selected.evaluate((video: { play: () => Promise<void> }) => video.play());
+  await expect.poll(() => selected.evaluate((video: { paused: boolean }) => video.paused)).toBe(false);
   await page.locator(".runs-tile").nth(0).click();
   await expect(page.locator("video.result-preview")).toHaveCount(1);
   await expect
-    .poll(() => page.locator("video.result-preview").evaluate((video: HTMLVideoElement) => video.paused))
+    .poll(() => page.locator("video.result-preview").evaluate((video: { paused: boolean }) => video.paused))
     .toBe(true);
 });
