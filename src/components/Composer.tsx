@@ -1639,7 +1639,14 @@ export function Composer(props: Props) {
                               {item.kind === "image" ? (
                                 <img src={item.preview} alt="" draggable={false} />
                               ) : item.kind === "video" ? (
-                                <video src={item.preview} muted draggable={false} />
+                                <video
+                                  src={item.preview}
+                                  muted
+                                  playsInline
+                                  preload="metadata"
+                                  draggable={false}
+                                  onLoadedData={(event) => event.currentTarget.pause()}
+                                />
                               ) : (
                                 <AudioAttachControl src={item.preview} name={item.name} token={token} />
                               )}
@@ -2904,8 +2911,11 @@ export function Composer(props: Props) {
                   src={hoveredMention.preview}
                   muted
                   playsInline
-                  preload="auto"
-                  onLoadedData={() => setHoverLayout((n) => n + 1)}
+                  preload="metadata"
+                  onLoadedData={(event) => {
+                    event.currentTarget.pause();
+                    setHoverLayout((n) => n + 1);
+                  }}
                 />
               ) : (
                 <img

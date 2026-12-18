@@ -105,6 +105,7 @@ import {
   mergeGenerations,
   siblingAfterRemoval,
 } from "./lib/batches";
+import { autoPlayIdOnFinish, showingAutoPlay } from "./lib/manual-playback";
 import { brandMarkClass, useInstanceBranding } from "./lib/branding";
 import { notifyGenerationLocal } from "./lib/pwa";
 import { completedMedia, downloadAllMedia, downloadFilename, downloadMedia } from "./lib/download";
@@ -1650,8 +1651,11 @@ export default function App() {
   const activeKey = activeGenerationKey(generations);
   const generationsRef = useRef(generations);
   generationsRef.current = generations;
-  /** Runs this tab started. Only these play by themselves when they finish; another open tab stays quiet. */
+  /** Runs this tab started. Another open tab stays quiet when one of these finishes. */
   const startedHere = useRef(new Set<string>());
+  /** The run that just finished on this canvas. Selecting a finished run clears it. */
+  const autoPlayId = useRef<string | null>(null);
+  if (autoPlayId.current != null && autoPlayId.current !== selectedId) autoPlayId.current = null;
   /**
    * The Runs grid: runs this tab started since the page loaded, plus any run still queued or
    * rendering, newest first. A new run adds to the list in the same pass that merges it in.
@@ -1718,6 +1722,15 @@ export default function App() {
           setKeepCanvasClear(false);
           setSelectedId(generation.id);
         }
+        const playId = autoPlayIdOnFinish({
+          id: generation.id,
+          mediaType: generation.mediaType,
+          startedHere: startedHere.current.has(generation.id),
+          wasActive: true,
+          status: generation.status,
+          selectedId: selectedIdRef.current,
+        });
+        if (playId) autoPlayId.current = playId;
         void refreshCredits();
         void notifyGenerationLocal({
           id: generation.id,
@@ -5131,7 +5144,7 @@ export default function App() {
                 onDelete={(id, scope) => void deleteMedia([id], scope)}
                 onRenderFinal={(item) => void onRenderFinal(item)}
                 renderBusy={busy}
-                autoPlay={Boolean(selected && startedHere.current.has(selected.id))}
+                autoPlay={showingAutoPlay(selected?.id, autoPlayId.current)}
               >
                 {selected ? (
                   <ResultActions

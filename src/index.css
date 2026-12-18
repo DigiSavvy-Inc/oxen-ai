@@ -3359,6 +3359,13 @@ button.history-expand-preview {
   pointer-events: auto;
 }
 
+/* The result player stays on its still, with its controls in reach, so pause does not need a reload. */
+.result-media .staged-still video.staged-sharp[controls] {
+  z-index: 1;
+  opacity: 1;
+  pointer-events: auto;
+}
+
 .result-audio {
   display: block;
   width: min(100%, 28rem);

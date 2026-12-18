@@ -557,7 +557,6 @@ export function ProjectJobs(props: Props) {
           alt={fit.alt}
           slides={slides}
           mediaType={fit.mediaType}
-          autoPlay={fit.mediaType === "video"}
           activeId={fit.id}
           onSlide={setFitId}
           onClose={() => setFitId(null)}

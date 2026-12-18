@@ -128,7 +128,10 @@ export function EnlargedVideo({
     const node = nodeRef.current;
     if (!node) return;
     void node.play().catch(() => {});
-  }, [autoPlay, src]);
+    return () => {
+      node.pause();
+    };
+  }, [autoPlay]);
 
   useEffect(() => {
     if (typeof document === "undefined") return;

@@ -215,7 +215,12 @@ export function StagedVideo({
       return;
     }
     if (!node.paused) node.pause();
-  }, [autoPlay, src]);
+  }, [autoPlay]);
+  useEffect(() => {
+    return () => {
+      videoNode.current?.pause();
+    };
+  }, []);
   const video = (
     <video
       className={joinClass(className, standIn && "staged-sharp", standIn && ready && "is-ready")}

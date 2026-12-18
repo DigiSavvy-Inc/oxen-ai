@@ -344,3 +344,76 @@ test("a finished video plays by itself only in the tab that started the run", as
     true,
   ]);
 });
+
+test("selecting a finished run stays paused until play, and switching stops it", async ({ page }) => {
+  const clip = `data:video/mp4;base64,${readFileSync(join(FIXTURES, "clip.mp4")).toString("base64")}`;
+  const now = Math.floor(Date.now() / 1000);
+  const status: Record<"a" | "b", "processing" | "succeeded"> = { a: "processing", b: "processing" };
+  const run = (which: "a" | "b") => {
+    const done = status[which] === "succeeded";
+    return {
+      id: which === "a" ? "vid-a" : "vid-b",
+      batchId: which === "a" ? "batch-a" : "batch-b",
+      status: status[which],
+      mode: "reference-to-video",
+      model: MODEL.id,
+      mediaType: "video",
+      prompt: which,
+      writtenPrompt: which,
+      resultUrl: done ? clip : null,
+      thumbUrl: null,
+      tags: [],
+      createdAt: which === "a" ? now - 20 : now - 10,
+      updatedAt: done ? now : now - 10,
+      errorMessage: null,
+    };
+  };
+  await page.route(/\/api\/generations\?scope=active/, (route) =>
+    route.fulfill({
+      json: {
+        generations: (["a", "b"] as const)
+          .filter((which) => status[which] === "processing")
+          .map((which) => run(which)),
+      },
+    }),
+  );
+  await page.route("**/api/generations/vid-a", (route) => route.fulfill({ json: { generation: run("a") } }));
+  await page.route("**/api/generations/vid-b", (route) => route.fulfill({ json: { generation: run("b") } }));
+
+  await framesModel(page, true);
+  let next: "a" | "b" = "a";
+  await page.unroute("**/api/generate");
+  await page.route("**/api/generate", (route) => {
+    const which = next;
+    next = "b";
+    return route.fulfill({ json: { generations: [run(which)] } });
+  });
+
+  await page.getByRole("combobox", { name: /Describe the shot/ }).fill("first");
+  await page.getByRole("button", { name: /^Generate/ }).click();
+  await expect(page.locator(".result-frame").getByText("processing")).toBeVisible();
+  await page.getByRole("combobox", { name: /Describe the shot/ }).fill("second");
+  await page.getByRole("button", { name: /^Generate/ }).click();
+  await expect(page.locator(".runs-tile")).toHaveCount(2);
+
+  status.a = "succeeded";
+  status.b = "succeeded";
+  const finished = page.locator("video.result-preview");
+  await expect(finished).toBeVisible({ timeout: 12_000 });
+  expect(await finished.evaluate((video: { autoplay: boolean }) => video.autoplay)).toBe(true);
+
+  // The older finished run was not the one on screen, so selecting it stays on the still.
+  await page.locator(".runs-tile").nth(1).click();
+  const selected = page.locator("video.result-preview");
+  await expect
+    .poll(() => selected.evaluate((video: { autoplay: boolean; paused: boolean }) => [video.autoplay, video.paused]))
+    .toEqual([false, true]);
+
+  await selected.evaluate((video: HTMLVideoElement) => video.play());
+  await expect.poll(() => selected.evaluate((video: HTMLVideoElement) => video.paused)).toBe(false);
+  await page.locator(".runs-tile").nth(0).click();
+  await expect(page.locator("video.result-preview")).toHaveCount(1);
+  await expect
+    .poll(() => page.locator("video.result-preview").evaluate((video: HTMLVideoElement) => video.paused))
+    .toBe(true);
+});

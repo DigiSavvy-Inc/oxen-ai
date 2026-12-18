@@ -73,7 +73,7 @@ function MediaPreview({
   className?: string;
   slides: FitSlide[];
   onSlide?: (id: string) => void;
-  /** Start a finished video by itself. Off in a tab that did not start the run. */
+  /** Start this file. Only the shot that just finished in this view. */
   autoPlay?: boolean;
 }) {
   const [fitOpen, setFitOpen] = useState(false);
@@ -98,7 +98,14 @@ function MediaPreview({
     }
     if (generation.mediaType === "audio") {
       return (
-        <audio className={`result-audio ${className ?? ""}`} src={generation.resultUrl} controls preload="metadata" />
+        <audio
+          key={generation.id}
+          className={`result-audio ${className ?? ""}`}
+          src={generation.resultUrl}
+          controls
+          preload="metadata"
+          autoPlay={Boolean(autoPlay)}
+        />
       );
     }
     const alt = generation.prompt || "Generated";
@@ -309,7 +316,7 @@ export function Canvas({
   onDelete?: (id: string, scope: DeleteScope) => void;
   onRenderFinal?: (generation: Generation) => void;
   renderBusy?: boolean;
-  /** True when this tab started the run being shown, so its video may play by itself. */
+  /** True when the shot on screen just finished, so that result may start. */
   autoPlay?: boolean;
   /** Under the result: its actions, then the session's runs. */
   children?: ReactNode;

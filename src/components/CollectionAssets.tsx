@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { createPortal, flushSync } from "react-dom";
+import { createPortal } from "react-dom";
 import { normalizeMediaRole, referenceRoleLabel } from "../../worker/schema";
 import {
   api,
@@ -228,10 +228,7 @@ export function CollectionAssets(props: CollectionAssetsProps) {
       return;
     }
     setPlaying(null);
-    flushSync(() => setFitKey(asset.key));
-    if (asset.kind !== "video") return;
-    const video = document.querySelector(".fullsize-backdrop video");
-    if (video instanceof HTMLVideoElement) void video.play().catch(() => {});
+    setFitKey(asset.key);
   }
 
   return (
@@ -335,7 +332,6 @@ export function CollectionAssets(props: CollectionAssetsProps) {
           alt={fit.alt}
           slides={slides}
           mediaType={fit.mediaType}
-          autoPlay={fit.mediaType === "video"}
           activeId={fit.id}
           onSlide={setFitKey}
           onClose={() => setFitKey(null)}
@@ -613,7 +609,7 @@ function AssetAudioPop({ src, name, onClose }: { src: string; name: string; onCl
 
   return createPortal(
     <div className="gallery-audio-pop" ref={ref} role="dialog" aria-label={name}>
-      <audio src={src} controls autoPlay />
+      <audio key={src} src={src} controls preload="metadata" />
       <button type="button" className="icon-btn" aria-label="Close" onClick={onClose}>
         ×
       </button>

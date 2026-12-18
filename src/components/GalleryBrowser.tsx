@@ -254,10 +254,14 @@ export function GalleryBrowser(props: Props) {
     !props.saving &&
     (destination === "new" ? Boolean(newName.trim()) : Boolean(destination));
 
-  function openSlide(item: GalleryDraftItem) {
+  function openSlide(item: GalleryDraftItem, play = false) {
     setPlaying(null);
+    // Opening a tile shows the still. Play is the press that starts the clip.
+    if (!play || item.kind !== "video") {
+      setFitId(item.id);
+      return;
+    }
     flushSync(() => setFitId(item.id));
-    if (item.kind !== "video") return;
     const video = document.querySelector(".fullsize-backdrop video");
     if (video instanceof HTMLVideoElement) void video.play().catch(() => {});
   }
@@ -636,7 +640,7 @@ export function GalleryBrowser(props: Props) {
                     className="gallery-attach-one gallery-play"
                     aria-label={`Play ${item.name}`}
                     title="Play"
-                    onClick={() => openSlide(item)}
+                    onClick={() => openSlide(item, true)}
                   >
                     <PlayIcon />
                   </button>
@@ -709,14 +713,14 @@ export function GalleryBrowser(props: Props) {
           alt={fit.alt}
           slides={viewSlides}
           mediaType={fit.mediaType}
-          autoPlay={fit.mediaType === "video"}
+          autoPlay={false}
           activeId={fit.id}
           onSlide={setFitId}
           onClose={() => setFitId(null)}
         />
       ) : null}
       {playing ? (
-        <GalleryAudioPop src={playing.src} name={playing.name} onClose={() => setPlaying(null)} />
+        <GalleryAudioPop src={playing.src} name={playing.name} autoPlay onClose={() => setPlaying(null)} />
       ) : null}
     </div>
   );
@@ -921,7 +925,18 @@ type Playing = {
 };
 
 /** The small audio player an open gallery shows. */
-export function GalleryAudioPop({ src, name, onClose }: { src: string; name: string; onClose: () => void }) {
+export function GalleryAudioPop({
+  src,
+  name,
+  onClose,
+  autoPlay = false,
+}: {
+  src: string;
+  name: string;
+  onClose: () => void;
+  /** True when Play opened this player. A selected file stays paused. */
+  autoPlay?: boolean;
+}) {
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -944,7 +959,7 @@ export function GalleryAudioPop({ src, name, onClose }: { src: string; name: str
 
   return createPortal(
     <div className="gallery-audio-pop" ref={ref} role="dialog" aria-label={name}>
-      <audio src={src} controls autoPlay />
+      <audio key={src} src={src} controls preload="metadata" autoPlay={autoPlay} />
       <button type="button" className="icon-btn" aria-label="Close" onClick={onClose}>
         ×
       </button>
