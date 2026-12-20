@@ -8368,6 +8368,7 @@ select.attach-role {
 }
 
 .cast-group {
+  position: relative;
   border: 1px solid var(--border);
   border-radius: var(--radius-l);
   background: var(--neutral-1);
@@ -8375,6 +8376,34 @@ select.attach-role {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.cast-group[draggable="true"] {
+  cursor: grab;
+}
+
+.cast-group.is-dragging {
+  opacity: 0.45;
+}
+
+.cast-group.is-drop-before::after,
+.cast-group.is-drop-after::after {
+  content: "";
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  z-index: 4;
+  height: 3px;
+  background: var(--text);
+  pointer-events: none;
+}
+
+.cast-group.is-drop-before::after {
+  top: -6px;
+}
+
+.cast-group.is-drop-after::after {
+  bottom: -6px;
 }
 
 .cast-group.is-off {
@@ -8584,6 +8613,52 @@ select.attach-role {
 
 .cast-tile-state.is-on {
   color: var(--success);
+}
+
+.cast-hover {
+  position: fixed;
+  z-index: 60;
+  width: max-content;
+  max-width: min(280px, calc(100vw - 16px));
+  padding: 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--neutral-1);
+  box-shadow: var(--shadow);
+}
+
+.cast-hover.is-image {
+  pointer-events: none;
+}
+
+.cast-hover img,
+.cast-hover video {
+  display: block;
+  width: auto;
+  height: auto;
+  min-width: 180px;
+  min-height: 180px;
+  max-width: 268px;
+  max-height: min(280px, 50vh);
+  object-fit: contain;
+  background: var(--bg-hover);
+  border-radius: 8px;
+}
+
+.cast-hover audio {
+  display: block;
+  width: 240px;
+  height: 36px;
+}
+
+.cast-hover span {
+  display: block;
+  max-width: 268px;
+  margin-top: 6px;
+  font-size: 11px;
+  font-family: var(--mono);
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
 }
 
 .cast-add {

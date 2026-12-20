@@ -1,6 +1,14 @@
-import { useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { GallerySummary } from "../lib/api";
 import { mentionChipLabel, mentionToken } from "../lib/api";
+import {
+  CAST_ENTRY_DRAG_TYPE,
+  castHoverSrc,
+  hoverPreviewEnabled,
+  placeCastPreview,
+  type CastHoverPreview,
+} from "../lib/cast-preview";
 import {
   castSummaryLabel,
   type CastEntry,
@@ -9,6 +17,7 @@ import {
 } from "../lib/cast";
 import { filesFromList } from "../lib/files";
 import { NAME_FILTER_EMPTY, nameMatches } from "../lib/name-filter";
+import { useTileReorder } from "../lib/tile-reorder";
 import type { MediaRole } from "../../worker/schema";
 import { GalleryRoleSelect } from "./GalleryRoleSelect";
 import { GalleryThumb } from "./GalleryThumb";
@@ -41,11 +50,25 @@ function entryItems(items: CastItem[], entryId: string): CastItem[] {
   return items.filter((item) => item.entryId === entryId);
 }
 
+function pausePreviewMedia(root: HTMLElement | null) {
+  if (!root) return;
+  for (const node of root.querySelectorAll("audio, video")) {
+    const media = node as HTMLMediaElement;
+    media.pause();
+  }
+}
+
 export function ProjectCast(props: Props) {
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [picking, setPicking] = useState(false);
   const [galleryFind, setGalleryFind] = useState("");
   const [budgetDraft, setBudgetDraft] = useState<string | null>(null);
+  const [hover, setHover] = useState<CastHoverPreview | null>(null);
+  const [hoverPos, setHoverPos] = useState<{ left: number; top: number } | null>(null);
+  const [hoverLayout, setHoverLayout] = useState(0);
+  const hoverAnchor = useRef<HTMLElement | null>(null);
+  const hoverTip = useRef<HTMLDivElement | null>(null);
+  const hoverClose = useRef<number | null>(null);
   const attachedIds = new Set(props.selection.attached.map((item) => item.id));
   const skippedIds = new Set(props.selection.skipped.map((item) => item.id));
   const unassigned = props.galleries.filter(
@@ -58,6 +81,16 @@ export function ProjectCast(props: Props) {
         .map((kind) => `${props.modelCaps![kind]} ${kind}`)
         .join(", ")
     : "";
+  const reorder = useTileReorder({
+    items: props.entries,
+    axis: "y",
+    dragType: CAST_ENTRY_DRAG_TYPE,
+    enabled: !props.busy,
+    onReorder: props.onMoveEntry,
+    onDragChange: (dragging) => {
+      if (dragging) closeHover();
+    },
+  });
 
   function toggleCollapsed(id: string) {
     setCollapsed((prev) => {
@@ -76,6 +109,90 @@ export function ProjectCast(props: Props) {
     props.onBudgetChange(value);
   }
 
+  function cancelHoverClose() {
+    if (hoverClose.current == null) return;
+    window.clearTimeout(hoverClose.current);
+    hoverClose.current = null;
+  }
+
+  function closeHover() {
+    cancelHoverClose();
+    pausePreviewMedia(hoverTip.current);
+    hoverAnchor.current = null;
+    setHover(null);
+    setHoverPos(null);
+  }
+
+  function scheduleHoverClose() {
+    cancelHoverClose();
+    hoverClose.current = window.setTimeout(() => closeHover(), 80);
+  }
+
+  function openHover(item: CastItem, anchor: HTMLElement) {
+    if (!hoverPreviewEnabled() || reorder.dragging) return;
+    const src = castHoverSrc(item);
+    if (!src) return;
+    cancelHoverClose();
+    hoverAnchor.current = anchor;
+    const token = mentionToken(item.kind, item.number - 1);
+    setHover({ id: item.id, kind: item.kind, name: item.name, token, src });
+    setHoverPos(null);
+  }
+
+  useLayoutEffect(() => {
+    const anchor = hoverAnchor.current;
+    const tip = hoverTip.current;
+    if (!hover || !anchor || !tip) return;
+    const card = anchor.closest(".cast-group") ?? anchor;
+    const next = placeCastPreview(
+      card.getBoundingClientRect(),
+      { width: tip.offsetWidth, height: tip.offsetHeight },
+      { width: window.innerWidth, height: window.innerHeight },
+    );
+    setHoverPos((current) =>
+      current && current.left === next.left && current.top === next.top ? current : next,
+    );
+  }, [hover, hoverLayout]);
+
+  useEffect(() => {
+    if (!hover) return;
+    const bump = () => setHoverLayout((n) => n + 1);
+    window.addEventListener("resize", bump);
+    window.addEventListener("scroll", bump, true);
+    return () => {
+      window.removeEventListener("resize", bump);
+      window.removeEventListener("scroll", bump, true);
+    };
+  }, [hover]);
+
+  useEffect(() => () => closeHover(), []);
+
+  function renderHoverMedia(preview: CastHoverPreview) {
+    switch (preview.kind) {
+      case "audio":
+        return <audio src={preview.src} controls preload="metadata" />;
+      case "video":
+        return (
+          <video
+            src={preview.src}
+            controls
+            playsInline
+            preload="metadata"
+            onLoadedData={(event) => {
+              event.currentTarget.pause();
+              setHoverLayout((n) => n + 1);
+            }}
+          />
+        );
+      case "image":
+        return <img src={preview.src} alt="" onLoad={() => setHoverLayout((n) => n + 1)} />;
+      default: {
+        const _never: never = preview.kind;
+        return _never;
+      }
+    }
+  }
+
   function renderTile(item: CastItem) {
     const token = mentionToken(item.kind, item.number - 1);
     const attached = attachedIds.has(item.id);
@@ -87,7 +204,11 @@ export function ProjectCast(props: Props) {
         className={`cast-tile${item.active ? "" : " is-off"}${attached ? " is-attached" : ""}`}
         title={`${token} · ${item.name} · ${state}`}
       >
-        <div className="cast-tile-media">
+        <div
+          className="cast-tile-media"
+          onMouseEnter={(event) => openHover(item, event.currentTarget)}
+          onMouseLeave={scheduleHoverClose}
+        >
           <GalleryThumb kind={item.kind} name={item.name} preview={item.preview} slot="tile" />
         </div>
         <span className="cast-tile-number">{mentionChipLabel(token)}</span>
@@ -164,14 +285,21 @@ export function ProjectCast(props: Props) {
           No references yet. Add a gallery or drop files; the project numbers them in the order they arrive.
         </p>
       ) : null}
-      <div className="cast-groups">
+      <div className="cast-groups" {...reorder.set}>
         {props.entries.map((entry, index) => {
           const members = entryItems(props.items, entry.id);
           const isGallery = entry.type === "gallery";
           const open = !collapsed.has(entry.id);
           const label = isGallery ? entry.name : entry.name;
+          const drag = reorder.tile(index, entry);
           return (
-            <div key={entry.id} className={`cast-group${entry.active ? "" : " is-off"}`}>
+            <div
+              key={entry.id}
+              className={`cast-group${entry.active ? "" : " is-off"}${drag.dragging ? " is-dragging" : ""}${
+                drag.side === "before" ? " is-drop-before" : ""
+              }${drag.side === "after" ? " is-drop-after" : ""}`}
+              {...drag.handlers}
+            >
               <div className="cast-group-head">
                 {isGallery ? (
                   <button
@@ -318,6 +446,27 @@ export function ProjectCast(props: Props) {
           )}
         </div>
       ) : null}
+      {hover
+        ? createPortal(
+            <div
+              ref={hoverTip}
+              className={`cast-hover${hover.kind === "image" ? " is-image" : " is-player"}`}
+              style={{
+                left: hoverPos?.left ?? 0,
+                top: hoverPos?.top ?? 0,
+                visibility: hoverPos ? "visible" : "hidden",
+              }}
+              role="tooltip"
+              onMouseEnter={cancelHoverClose}
+              onMouseLeave={scheduleHoverClose}
+            >
+              {renderHoverMedia(hover)}
+              <span>{hover.name}</span>
+              <span>{mentionChipLabel(hover.token)}</span>
+            </div>,
+            document.body,
+          )
+        : null}
     </section>
   );
 }

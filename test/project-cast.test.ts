@@ -20,6 +20,12 @@ import {
   type CastEntry,
   type CastGalleryItem,
 } from "../src/lib/cast";
+import {
+  CAST_ENTRY_DRAG_TYPE,
+  castHoverSrc,
+  hoverPreviewEnabled,
+  placeCastPreview,
+} from "../src/lib/cast-preview";
 import { attachmentForMention, filterMentionItems, tokenForItem } from "../src/lib/mentions";
 import { voiceBindingLine } from "../src/lib/reference-roles";
 import { acceptProjectBudget, acceptProjectCast } from "../worker/project-cast";
@@ -345,5 +351,63 @@ describe("promptAfterDetach", () => {
     const after = voiceBindingLine(["@Audio1", "@Audio2"]);
     expect(before && after).toBeTruthy();
     expect(promptAfterDetach(before!, "audio", 1)).toBe(after);
+  });
+});
+
+describe("project reference cards", () => {
+  const castUi = readFileSync(new URL("../src/components/ProjectCast.tsx", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../src/index.css", import.meta.url), "utf8");
+  const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
+
+  it("reorders cards by drag through the same save the arrows use", () => {
+    expect(castUi).toContain("useTileReorder({");
+    expect(castUi).toContain('axis: "y"');
+    expect(castUi).toContain("onReorder: props.onMoveEntry");
+    expect(castUi).toContain("CAST_ENTRY_DRAG_TYPE");
+    expect(castUi).toContain("{...reorder.set}");
+    expect(castUi).toContain("{...drag.handlers}");
+    expect(castUi).toContain("onMoveEntry(index, index - 1)");
+    expect(castUi).toContain("onMoveEntry(index, index + 1)");
+    expect(app).toContain("void commitCast(castWithEntryMoved(castEntries, from, to));");
+    expect(CAST_ENTRY_DRAG_TYPE).toBe("application/x-oxen-cast-entry");
+    expect(css).toMatch(/\.cast-group\.is-drop-before::after\s*\{[^}]*top:\s*-6px/);
+    expect(css).toMatch(/\.cast-group\.is-drop-after::after\s*\{[^}]*bottom:\s*-6px/);
+  });
+
+  it("leaves the prompt unchanged when a drag reorders the cards", () => {
+    const before = flattenCast(cast);
+    const after = flattenCast(castWithEntryMoved(cast, 2, 0));
+    expect(after.find((item) => item.name === "loose")?.number).toBe(1);
+    expect(after.find((item) => item.name === "a1")?.number).toBe(2);
+    const composer = "@Image1 @Image2";
+    const brief = "@Image6 then @Image1";
+    expect(promptsAfterProjectCast(composer, brief)).toEqual({ composer, brief });
+    expect(rewriteMentions(brief, castNumberMap(before, after)).next).not.toBe(brief);
+  });
+
+  it("shows a hover preview beside the card and keeps the controls clear", () => {
+    expect(castUi).toContain("onMouseEnter={(event) => openHover(item, event.currentTarget)}");
+    expect(castUi).toContain("onMouseLeave={scheduleHoverClose}");
+    expect(castUi).toContain('role="tooltip"');
+    expect(castUi).toContain("<audio src={preview.src} controls preload=\"metadata\" />");
+    expect(castUi).toContain("controls");
+    expect(castUi).not.toContain("autoPlay");
+    expect(castUi).toContain("event.currentTarget.pause()");
+    expect(hoverPreviewEnabled(() => ({ matches: false }))).toBe(true);
+    expect(hoverPreviewEnabled((query) => ({ matches: query === "(pointer: coarse)" }))).toBe(false);
+    expect(hoverPreviewEnabled((query) => ({ matches: query === "(max-width: 860px)" }))).toBe(false);
+    expect(castHoverSrc({ kind: "image", url: "https://media/full.png", preview: "https://media/thumb.png" })).toBe(
+      "https://media/full.png",
+    );
+    expect(castHoverSrc({ kind: "audio", url: "https://media/clip.mp3", preview: "" })).toBe("https://media/clip.mp3");
+    const placed = placeCastPreview(
+      { left: 800, top: 120, right: 1180, bottom: 280 },
+      { width: 240, height: 180 },
+      { width: 1280, height: 800 },
+    );
+    expect(placed.left + 240).toBeLessThanOrEqual(800 - 8);
+    expect(placed.top).toBe(120);
+    expect(css).toMatch(/\.cast-hover\s*\{[^}]*position:\s*fixed/);
+    expect(css).toMatch(/\.cast-hover\.is-image\s*\{[^}]*pointer-events:\s*none/);
   });
 });

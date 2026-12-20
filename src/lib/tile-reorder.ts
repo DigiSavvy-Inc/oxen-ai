@@ -3,13 +3,20 @@ import { GALLERY_ITEM_DRAG_TYPE } from "./gallery-attach";
 import { indexAfterInsertBefore } from "./mentions";
 
 /** Controls on a tile that keep their own press: a drag never starts from one. */
-const TILE_CONTROLS = "input, select, label, .gallery-remove, .gallery-tile-actions";
+const TILE_CONTROLS =
+  "input, select, label, .gallery-remove, .gallery-tile-actions, .cast-move, .cast-switch, .gallery-close, .cast-group-link, .project-rail-expand, .gallery-role-chip, .cast-tile-remove, .cast-tile-toggle";
 
 export type TileDropSide = "before" | "after";
+export type TileReorderAxis = "x" | "y";
 
 /** The gap the pointer is over: before this tile on its left half, after it on its right half. */
 export function insertBeforeAt(index: number, left: number, width: number, clientX: number): number {
   return clientX < left + width / 2 ? index : index + 1;
+}
+
+/** The gap the pointer is over in a vertical list: before this card on its top half, after it on its bottom half. */
+export function insertBeforeAtY(index: number, top: number, height: number, clientY: number): number {
+  return insertBeforeAt(index, top, height, clientY);
 }
 
 /** Where the dragged tile lands, or null when the drop leaves the order as it is. */
@@ -35,6 +42,10 @@ type Options<T> = {
   onDragChange?: (dragging: boolean) => void;
   /** The drag's own type. Gallery tiles keep the default, so the prompt can take one as an attachment. */
   dragType?: string;
+  /** Horizontal tiles use the left and right halves. A vertical stack of cards uses the top and bottom. */
+  axis?: TileReorderAxis;
+  /** When false, cards stay put. The arrows still move them. */
+  enabled?: boolean;
 };
 
 /**
@@ -47,6 +58,8 @@ export function useTileReorder<T extends { id: string }>(options: Options<T>) {
   const pressedControl = useRef(false);
   const { onDragChange } = options;
   const dragType = options.dragType ?? GALLERY_ITEM_DRAG_TYPE;
+  const axis = options.axis ?? "x";
+  const enabled = options.enabled ?? true;
 
   const finish = useCallback(() => {
     setDragId(null);
@@ -70,12 +83,12 @@ export function useTileReorder<T extends { id: string }>(options: Options<T>) {
       dragging: dragId === item.id,
       side,
       handlers: {
-        draggable: true,
+        draggable: enabled,
         onPointerDown(event: PointerEvent<HTMLElement>) {
           pressedControl.current = Boolean((event.target as HTMLElement).closest(TILE_CONTROLS));
         },
         onDragStart(event: DragEvent<HTMLElement>) {
-          if (pressedControl.current) {
+          if (!enabled || pressedControl.current) {
             event.preventDefault();
             return;
           }
@@ -90,7 +103,19 @@ export function useTileReorder<T extends { id: string }>(options: Options<T>) {
           event.stopPropagation();
           event.dataTransfer.dropEffect = "move";
           const rect = event.currentTarget.getBoundingClientRect();
-          const insertBefore = insertBeforeAt(index, rect.left, rect.width, event.clientX);
+          let insertBefore: number;
+          switch (axis) {
+            case "y":
+              insertBefore = insertBeforeAtY(index, rect.top, rect.height, event.clientY);
+              break;
+            case "x":
+              insertBefore = insertBeforeAt(index, rect.left, rect.width, event.clientX);
+              break;
+            default: {
+              const _never: never = axis;
+              insertBefore = _never;
+            }
+          }
           if (over?.index !== index || over.insertBefore !== insertBefore) setOver({ index, insertBefore });
         },
         onDragEnd: finish,

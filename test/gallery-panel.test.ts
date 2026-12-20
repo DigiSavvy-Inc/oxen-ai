@@ -4,7 +4,7 @@ import { escapeTaken, fullscreenClaimed } from "../src/lib/escape-layer";
 import { galleryChordTaken } from "../src/lib/shortcut-layer";
 import { keepDraftIds } from "../src/lib/gallery-draft";
 import { moveItem } from "../src/lib/mentions";
-import { insertBeforeAt, reorderTarget, tileDropSide } from "../src/lib/tile-reorder";
+import { insertBeforeAt, insertBeforeAtY, reorderTarget, tileDropSide } from "../src/lib/tile-reorder";
 
 function source(path: string): string {
   return readFileSync(new URL(path, import.meta.url), "utf8");
@@ -16,6 +16,13 @@ describe("gallery tile reorder", () => {
     expect(insertBeforeAt(3, 100, 80, 139)).toBe(3);
     expect(insertBeforeAt(3, 100, 80, 140)).toBe(4);
     expect(insertBeforeAt(3, 100, 80, 179)).toBe(4);
+  });
+
+  it("picks the gap from the half of a vertical card under the pointer", () => {
+    expect(insertBeforeAtY(2, 40, 120, 50)).toBe(2);
+    expect(insertBeforeAtY(2, 40, 120, 99)).toBe(2);
+    expect(insertBeforeAtY(2, 40, 120, 100)).toBe(3);
+    expect(insertBeforeAtY(2, 40, 120, 159)).toBe(3);
   });
 
   it("moves a tile to the gap and leaves it when the gap is its own", () => {
