@@ -15,7 +15,7 @@ import { LastFrameStill } from "./LastFrameStill";
 import { ExpandCorners, FullSizeMedia, type FitSlide } from "./FullSizeMedia";
 import { Loader } from "./Loader";
 import { ModeIcons } from "./ModeIcon";
-import { elsewhereLabel, providerDisplayLabel } from "../lib/providers";
+import { elsewhereLabel, providerDisplayLabel, recordCostLabel } from "../lib/providers";
 import { StagedStill, StagedVideo } from "./StagedStill";
 import { VideoTileStill } from "./VideoTileStill";
 
@@ -376,6 +376,8 @@ export function Canvas({
   const showStrip = variants.length > 1;
   const slides = fitSlides(variants);
   const washUrl = canvasWashUrl(generation);
+  // The real charge once the provider reports it. Until then the header stays as it was.
+  const billed = recordCostLabel({ estimate: null, actual: generation.actualCostUsd ?? null });
 
   return (
     <div className="canvas">
@@ -386,6 +388,7 @@ export function Canvas({
             {label} · {generation.model}
           </h3>
           <div className="frame-head-actions">
+            {billed ? <span className="frame-head-cost">{billed}</span> : null}
             <span className={`pill ${generation.status === "succeeded" ? "ok" : "warn"}`}>
               {generation.status}
             </span>

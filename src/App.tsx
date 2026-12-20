@@ -1751,6 +1751,42 @@ export default function App() {
     };
   }, [activeKey, refreshCredits]);
 
+  // Finished Oxen rows skip the active poll. Opening one asks Studio for the billed amount.
+  const billedAsked = useRef(new Set<string>());
+  useEffect(() => {
+    const seen = new Set<string>();
+    const missing = [selected, peek].filter((item): item is Generation => {
+      if (!item || seen.has(item.id) || billedAsked.current.has(item.id)) return false;
+      seen.add(item.id);
+      return (
+        !isActiveGeneration(item) &&
+        item.actualCostUsd == null &&
+        (item.provider ?? "oxen") === "oxen"
+      );
+    });
+    if (missing.length === 0) return;
+    for (const item of missing) billedAsked.current.add(item.id);
+    let cancelled = false;
+    void Promise.all(
+      missing.map(async (item) => {
+        try {
+          const { generation } = await api.getGeneration(item.id);
+          return generation;
+        } catch {
+          return null;
+        }
+      }),
+    ).then((incoming) => {
+      if (cancelled) return;
+      const rows = incoming.filter((item): item is Generation => item !== null);
+      if (rows.length === 0) return;
+      setGenerations((prev) => mergeGenerations(prev, rows));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [selected, peek]);
+
   function currentModel() {
     return models.find((item) => item.id === model) ?? null;
   }

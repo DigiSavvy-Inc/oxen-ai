@@ -282,6 +282,7 @@ import {
   type ProviderRun,
   type ProviderSettings,
 } from "./providers";
+import { oxenChargedUsd } from "./providers/oxen";
 import {
   clearProviderKey,
   isMissingProviderSchema,
@@ -1093,12 +1094,12 @@ async function writeGenerationRow(
     thumbKey: string | null;
     errorMessage: string | null;
     updatedAt: number;
-    /** Set only for providers that report a real charge. Oxen rows never write this column. */
+    /** Set only when a provider reports a real charge. */
     actualCostUsd?: number | null;
   },
 ) {
   if (row.actualCostUsd != null) {
-    // Only non-Oxen rows get here, and those exist only once migration 0035 is applied.
+    // Rows exist only once migration 0035 is applied.
     await env.DB.prepare(
       `UPDATE generations SET status = ?, result_url = ?, result_key = ?, thumb_key = ?, error_message = ?, actual_cost_usd = ?, updated_at = ? WHERE id = ?`,
     )
@@ -1170,8 +1171,14 @@ async function syncGenerationRow(
   let progress: number | null = null;
 
   const needsPoll = shouldPollOxen(status, resultUrl, resultKey, options.pollActive);
-  // The key is read only when this row may call its provider (a poll, or archiving a result).
-  const apiKey = needsPoll || options.persistMissing ? await keyFor(provider.id) : null;
+  // Finished Oxen rows skip the queue poll, but the bill lives on the details endpoint.
+  const fillOxenCost =
+    provider.id === "oxen" &&
+    actualCostUsd == null &&
+    (options.pollActive || options.persistMissing) &&
+    (status === "succeeded" || status === "failed" || status === "cancelled");
+  // The key is read only when this row may call its provider (a poll, archiving, or the bill).
+  const apiKey = needsPoll || options.persistMissing || fillOxenCost ? await keyFor(provider.id) : null;
 
   let remoteFile: DownloadedResult | null = null;
   if (apiKey && needsPoll) {
@@ -1242,6 +1249,20 @@ async function syncGenerationRow(
     }
   }
 
+  if (
+    apiKey &&
+    provider.id === "oxen" &&
+    actualCostUsd == null &&
+    (status === "succeeded" || status === "failed" || status === "cancelled")
+  ) {
+    const billed = await oxenChargedUsd(apiKey, row.oxen_generation_id, remotePayload);
+    if (billed != null) {
+      actualCostUsd = billed;
+      costChanged = true;
+      dirty = true;
+    }
+  }
+
   if (dirty) {
     updatedAt = Math.floor(Date.now() / 1000);
     await writeGenerationRow(env, {
@@ -1252,7 +1273,7 @@ async function syncGenerationRow(
       thumbKey,
       errorMessage,
       updatedAt,
-      actualCostUsd: provider.id !== "oxen" && costChanged ? actualCostUsd : undefined,
+      actualCostUsd: costChanged ? actualCostUsd : undefined,
     });
     await notifyGenerationComplete(env, userId, row.status, {
       id: row.id,

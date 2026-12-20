@@ -87,7 +87,8 @@ export function generationPollChanged(prev: Generation, next: Generation): boole
     prev.errorMessage !== next.errorMessage ||
     prev.progress !== next.progress ||
     prev.etaSeconds !== next.etaSeconds ||
-    prev.startedAt !== next.startedAt
+    prev.startedAt !== next.startedAt ||
+    prev.actualCostUsd !== next.actualCostUsd
   );
 }
 

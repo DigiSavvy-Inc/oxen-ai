@@ -101,6 +101,7 @@ describe("Oxen poll mapping", () => {
       startedAt: 1_700_000_000,
     });
     expect(oxenPollFromRemote({ status: "failed" }).error).toBe("Oxen generation failed");
+    expect(oxenPollFromRemote({ status: "succeeded", cost: "0.184" }).costUsd).toBe(0.184);
   });
 });
 

@@ -3,11 +3,14 @@ import {
   cancelGeneration,
   downloadOxenResult,
   enqueueGeneration,
+  extractOxenCost,
   extractOxenErrorMessage,
   extractOxenTiming,
   extractResultUrl,
   getGeneration,
+  getGenerationDetails,
   listModels,
+  oxenStatusIsTerminal,
 } from "../oxen";
 import { PROVIDER_LABELS, type Provider, type ProviderPoll } from "./types";
 
@@ -17,8 +20,7 @@ export function oxenPollFromRemote(remote: Record<string, unknown>): ProviderPol
   return {
     status: String(remote.status ?? ""),
     resultUrl: extractResultUrl(remote),
-    // Oxen does not report a per-job charge; spend uses the composer's estimate.
-    costUsd: null,
+    costUsd: extractOxenCost(remote),
     error: extractOxenErrorMessage(remote),
     enqueuedAt: timing.enqueuedAt,
     startedAt: timing.startedAt,
@@ -26,6 +28,24 @@ export function oxenPollFromRemote(remote: Record<string, unknown>): ProviderPol
     progress: timing.progress,
     raw: remote,
   };
+}
+
+/**
+ * The billed amount Oxen recorded for this job. Queue status has no cost; the details
+ * endpoint does, once Oxen has charged the row. A missing or failed read stays unknown.
+ */
+export async function oxenChargedUsd(
+  apiKey: string,
+  jobId: string,
+  remote?: Record<string, unknown> | null,
+): Promise<number | null> {
+  const known = extractOxenCost(remote);
+  if (known != null) return known;
+  try {
+    return extractOxenCost(await getGenerationDetails(apiKey, jobId));
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -47,7 +67,14 @@ export const oxenProvider: Provider = {
     const generations = await enqueueGeneration(key, job as Record<string, unknown>);
     return generations.map((gen) => ({ jobId: gen.generation_id, status: gen.status || "queued" }));
   },
-  poll: async (key, jobId) => oxenPollFromRemote(await getGeneration(key, jobId)),
+  poll: async (key, jobId) => {
+    const remote = await getGeneration(key, jobId);
+    const poll = oxenPollFromRemote(remote);
+    if (poll.costUsd == null && oxenStatusIsTerminal(poll.status)) {
+      poll.costUsd = await oxenChargedUsd(key, jobId, remote);
+    }
+    return poll;
+  },
   cancel: (key, jobId) => cancelGeneration(key, jobId),
   balance: (key) => fetchOxenCredits(key),
   download: (key, url) => downloadOxenResult(key, url),

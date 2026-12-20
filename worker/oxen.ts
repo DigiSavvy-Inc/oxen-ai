@@ -652,6 +652,43 @@ export async function getGeneration(
   return data;
 }
 
+/**
+ * Full generation metadata, including the charged `cost`. The queue poll is the lean status
+ * view and does not include the bill. https://docs.oxen.ai/fine-tuning-api/get-generation-details
+ */
+export async function getGenerationDetails(
+  apiKey: string,
+  generationId: string,
+): Promise<Record<string, unknown>> {
+  const res = await oxenFetch(`/generations/${encodeURIComponent(generationId)}`, apiKey);
+  const data = await readOxenJson<Record<string, unknown> & OxenErrorBody>(res);
+  if (!res.ok) {
+    throw new OxenApiError(oxenErrorText(data, `Oxen generation details failed (${res.status})`));
+  }
+  const inner = data.generation;
+  if (inner && typeof inner === "object" && !Array.isArray(inner)) {
+    return inner as Record<string, unknown>;
+  }
+  return data;
+}
+
+/** Oxen's charged amount for one generation, as a decimal string or number. Null when unknown. */
+export function extractOxenCost(remote: Record<string, unknown> | null | undefined): number | null {
+  if (!remote) return null;
+  const inner =
+    remote.generation && typeof remote.generation === "object" && !Array.isArray(remote.generation)
+      ? (remote.generation as Record<string, unknown>)
+      : remote;
+  const raw = inner.cost;
+  const value = typeof raw === "string" && raw.trim() ? Number(raw) : raw;
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return null;
+  return value;
+}
+
+export function oxenStatusIsTerminal(status: string): boolean {
+  return status === "succeeded" || status === "failed" || status === "cancelled";
+}
+
 export async function listQueue(
   apiKey: string,
   query: URLSearchParams,

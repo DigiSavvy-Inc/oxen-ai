@@ -273,6 +273,22 @@ describe("the Library page", () => {
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*title="Coming with #99"[^>]*>Edit<\/button>/);
     expect(html).toContain("Cost $0.12 charged");
     expect(html).toContain('aria-label="Add tag"');
+    const waiting = renderToStaticMarkup(
+      createElement(LibraryPeek, {
+        generation: { ...item, actualCostUsd: null, tags: ["hero"] },
+        variants: [item],
+        attachedIds: new Set<string>(),
+        attachSupported: true,
+        onClose: () => undefined,
+        onAttach: () => undefined,
+        onSelectVariant: () => undefined,
+        onDownload: () => undefined,
+        onRemove: () => undefined,
+        onTagsChange: () => undefined,
+      }),
+    );
+    expect(waiting).not.toContain("Cost ");
+    expect(waiting).not.toContain("charged");
     expect(html).toContain(">hero<");
     expect(html).toContain("Click to attach");
     expect(html).toContain(">Download<");

@@ -186,6 +186,7 @@ describe("groupGenerationBatches", () => {
     expect(isUnfinishedGeneration(gen({ id: "run", status: "running" }))).toBe(false);
     expect(generationPollChanged(queued, { ...queued, updatedAt: 40 })).toBe(false);
     expect(generationPollChanged(queued, { ...queued, status: "succeeded" })).toBe(true);
+    expect(generationPollChanged(queued, { ...queued, actualCostUsd: 0.18 })).toBe(true);
   });
 });
 
@@ -1962,6 +1963,47 @@ describe("last frame beside the video", () => {
     );
     expect(canvas).toContain("https://studio.example/clip.mp4");
     expect(canvas).not.toContain("Last frame");
+  });
+});
+
+describe("billed amount on the result", () => {
+  it("shows the real charge in the result header once it is known", () => {
+    const billed = gen({
+      id: "ox-billed",
+      status: "succeeded",
+      resultUrl: "https://studio.example/ox.png",
+      actualCostUsd: 0.184,
+    });
+    const canvas = renderToStaticMarkup(
+      createElement(Canvas, {
+        generation: billed,
+        variants: [billed],
+        onSelect: () => undefined,
+        onTagsChange: () => undefined,
+      }),
+    );
+    expect(canvas).toContain("frame-head-cost");
+    expect(canvas).toContain("$0.18 charged");
+    expect(canvas).not.toContain("about $");
+  });
+
+  it("leaves the header without a price until the charge is known", () => {
+    const waiting = gen({
+      id: "ox-wait",
+      status: "succeeded",
+      resultUrl: "https://studio.example/ox.png",
+      actualCostUsd: null,
+    });
+    const canvas = renderToStaticMarkup(
+      createElement(Canvas, {
+        generation: waiting,
+        variants: [waiting],
+        onSelect: () => undefined,
+        onTagsChange: () => undefined,
+      }),
+    );
+    expect(canvas).not.toContain("frame-head-cost");
+    expect(canvas).not.toContain("charged");
   });
 });
 

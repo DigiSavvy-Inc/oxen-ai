@@ -3235,6 +3235,13 @@ button.history-expand-preview {
   gap: 8px;
 }
 
+.frame-head-cost {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
 .result-frame .frame-head h3 {
   margin: 0;
   font-size: 13px;

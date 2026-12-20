@@ -6,7 +6,7 @@ import { rowProviderId, type ProviderId } from "./providers/types";
  * `studio_cost` on each generation row. Every row of a batch carries the estimate for the whole
  * batch, so a batch counts once. These are Studio's estimates at run time, not Oxen's bill.
  *
- * A provider that reports its real charge (VideoRouter, #92) stores it per row in
+ * A provider that reports its real charge (Oxen, VideoRouter) stores it per row in
  * `actual_cost_usd`. When every row of a batch has one, the batch counts their sum instead of
  * the estimate.
  *

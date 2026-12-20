@@ -170,7 +170,7 @@ export const DOC_ARTICLES: DocArticle[] = [
       },
       {
         type: "p",
-        text: "Generate shows the estimated cost, including resolution, count, and duration. Buy Credits shows the live dollar balance and opens Oxen billing.",
+        text: "Generate shows the estimated cost, including resolution, count, and duration. Buy Credits shows the live dollar balance and opens Oxen billing. After a job finishes, the result shows what Oxen actually billed, once Oxen reports that charge.",
       },
     ],
   },
@@ -304,11 +304,11 @@ export const DOC_ARTICLES: DocArticle[] = [
       },
       {
         type: "p",
-        text: "The figures are Studio’s estimates at the time of each run, the cost the generate button showed, not Oxen’s bill. Failed and cancelled runs are one separate line and stay out of the totals; a batch where some outputs finished counts in full. Runs from before Studio recorded costs show as jobs with no cost recorded, along with the date costs start.",
+        text: "Until a provider reports the real charge, the figures are Studio’s estimates at the time of each run, the cost the generate button showed. Failed and cancelled runs are one separate line and stay out of the totals; a batch where some outputs finished counts in full. Runs from before Studio recorded costs show as jobs with no cost recorded, along with the date costs start.",
       },
       {
         type: "p",
-        text: "A provider that reports what it charged, such as VideoRouter, replaces the estimate with that real charge once every output of the job has reported it, and the note under the totals says how many jobs that covers. When a project has runs on more than one provider, a line splits the total by provider.",
+        text: "A provider that reports what it charged, such as Oxen or VideoRouter, replaces the estimate with that real charge once every output of the job has reported it, and the note under the totals says how many jobs that covers. When a project has runs on more than one provider, a line splits the total by provider.",
       },
       {
         type: "p",
