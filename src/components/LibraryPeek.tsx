@@ -12,7 +12,7 @@ import { ExpandCorners, FullSizeMedia, type FitSlide } from "./FullSizeMedia";
 import { LastFrameStill } from "./LastFrameStill";
 import { Loader } from "./Loader";
 import { PanelPlaceSwitch } from "./PanelPlace";
-import { elsewhereLabel, generationProviderText, recordCostLabel } from "../lib/providers";
+import { elsewhereLabel, recordCostLabel, recordProviderLabel } from "../lib/providers";
 import { TagEditor } from "./Canvas";
 
 function fitSlides(variants: Generation[]): FitSlide[] {
@@ -125,6 +125,7 @@ export function LibraryPeek({
   const slides = fitSlides(variants);
   // A generation keeps only the real charge; the estimate shown before a run is not stored with it.
   const cost = recordCostLabel({ estimate: null, actual: generation.actualCostUsd ?? null });
+  const providerText = recordProviderLabel(generation.provider, generation.providerHost, providerNames);
   const kindLabel =
     generation.mediaType === "video"
       ? "video"
@@ -144,9 +145,7 @@ export function LibraryPeek({
         <div className="library-peek-copy">
           <strong>{label}</strong>
           <span>{generation.model}</span>
-          {generationProviderText(generation, providerNames) ? (
-            <small className="library-peek-provider">{generationProviderText(generation, providerNames)}</small>
-          ) : null}
+          {providerText ? <small className="library-peek-provider">{providerText}</small> : null}
           {cost ? <small className="library-peek-cost">Cost {cost}</small> : null}
         </div>
         <div className="library-peek-tools">

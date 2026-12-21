@@ -273,6 +273,31 @@ describe("the Library page", () => {
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*title="Coming with #99"[^>]*>Edit<\/button>/);
     expect(html).toContain("Cost $0.12 charged");
     expect(html).toContain('aria-label="Add tag"');
+    const video = renderToStaticMarkup(
+      createElement(LibraryPeek, {
+        generation: {
+          ...item,
+          mode: "image-to-video",
+          model: "kling-v3",
+          mediaType: "video",
+          provider: "videorouter",
+          providerHost: "fal",
+          actualCostUsd: 0.018568,
+        },
+        variants: [item],
+        attachedIds: new Set<string>(),
+        attachSupported: true,
+        onClose: () => undefined,
+        onAttach: () => undefined,
+        onSelectVariant: () => undefined,
+        onDownload: () => undefined,
+        onRemove: () => undefined,
+        onTagsChange: () => undefined,
+      }),
+    );
+    expect(video).toContain(">VideoRouter · fal<");
+    expect(video).toContain("Cost $0.019 charged");
+    expect(video.match(/\$0\.019 charged/g)).toHaveLength(1);
     const waiting = renderToStaticMarkup(
       createElement(LibraryPeek, {
         generation: { ...item, actualCostUsd: null, tags: ["hero"] },

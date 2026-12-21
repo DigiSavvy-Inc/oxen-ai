@@ -206,7 +206,7 @@ export function videoChargeLookupShouldRetry(
   return nowSec - item.updatedAt < VIDEO_CHARGE_RETRY_SEC;
 }
 
-/** One generation's provider text for History and the peek, with the real charge once known. */
+/** One generation's provider text for History, with the real charge once known. The library detail keeps the charge on its Cost line. */
 export function generationProviderText(
   generation: { provider?: string | null; providerHost?: string | null; actualCostUsd?: number | null },
   namesOn: boolean,
