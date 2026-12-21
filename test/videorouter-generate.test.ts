@@ -515,3 +515,140 @@ describe("the inline runner keeps paid results when the page goes away", () => {
     expect(after.resultKey).toMatch(/^u\/u1\/results\//);
   });
 });
+
+describe("VideoRouter video charge after the file is saved", () => {
+  const VIDEO = "gen-vr-video";
+  const IMAGE = "gen-vr-image";
+  const JOB = "fal:vid_cost";
+
+  async function insertFinished(
+    raw: DatabaseSync,
+    row: {
+      id: string;
+      jobId: string;
+      media: "video" | "image";
+      mode: string;
+      cost: number | null;
+      status?: string;
+    },
+  ) {
+    const now = Math.floor(Date.now() / 1000);
+    raw
+      .prepare(
+        `INSERT INTO generations (
+           id, user_id, oxen_generation_id, provider, mode, model, prompt, status, media_type,
+           result_url, result_key, params_json, error_message, batch_id, profile_id,
+           actual_cost_usd, created_at, updated_at
+         ) VALUES (?, ?, ?, 'videorouter', ?, 'kling', 'a lift', ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        row.id,
+        USER,
+        row.jobId,
+        row.mode,
+        row.status ?? "succeeded",
+        row.media,
+        "https://cdn.example/out",
+        `u/u1/results/${row.id}`,
+        JSON.stringify({ studio_cost: 1.55, studio_cost_max: 1.55 }),
+        row.id,
+        PROFILE,
+        row.cost,
+        now - 30,
+        now - 20,
+      );
+  }
+
+  function openOne(env: Env, id: string) {
+    return app.request(
+      `${ORIGIN}/api/generations/${id}`,
+      { headers: { Cookie: `${SESSION_COOKIE}=${SESSION}` } },
+      env,
+    );
+  }
+
+  it("stores cost_usd from a later read and does not copy the quote", async () => {
+    const { env, raw } = await setup();
+    await insertFinished(raw, { id: VIDEO, jobId: JOB, media: "video", mode: "image-to-video", cost: null });
+    const calls: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      calls.push(url);
+      if (url.includes("/pricing/estimate")) throw new Error("must not invent a price from the quote");
+      if (url === `https://videorouter.sh/v1/videos/${encodeURIComponent(JOB)}`) {
+        return Response.json({
+          id: JOB,
+          status: "completed",
+          data: [{ url: "https://cdn.example/out.mp4" }],
+          cost_usd: 0.018568,
+        });
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    }) as typeof fetch;
+
+    const res = await openOne(env, VIDEO);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { generation: { actualCostUsd: number | null; status: string } };
+    expect(body.generation.status).toBe("succeeded");
+    expect(body.generation.actualCostUsd).toBe(0.018568);
+    expect(raw.prepare(`SELECT actual_cost_usd, error_message FROM generations WHERE id = ?`).get(VIDEO)).toEqual({
+      actual_cost_usd: 0.018568,
+      error_message: null,
+    });
+    expect(calls).toEqual([`https://videorouter.sh/v1/videos/${encodeURIComponent(JOB)}`]);
+  });
+
+  it("leaves the charge unknown when the finished video still has no cost_usd", async () => {
+    const { env, raw } = await setup();
+    await insertFinished(raw, { id: VIDEO, jobId: JOB, media: "video", mode: "image-to-video", cost: null });
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === `https://videorouter.sh/v1/videos/${encodeURIComponent(JOB)}`) {
+        return Response.json({
+          id: JOB,
+          status: "completed",
+          data: [{ url: "https://cdn.example/out.mp4" }],
+          error: null,
+        });
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    }) as typeof fetch;
+
+    const res = await openOne(env, VIDEO);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { generation: { actualCostUsd: number | null } };
+    expect(body.generation.actualCostUsd).toBeNull();
+    expect(raw.prepare(`SELECT actual_cost_usd FROM generations WHERE id = ?`).get(VIDEO)).toEqual({
+      actual_cost_usd: null,
+    });
+  });
+
+  it("keeps a VideoRouter image charge and does not ask the video job", async () => {
+    const { env, raw } = await setup();
+    await insertFinished(raw, { id: IMAGE, jobId: "fal:img_kept", media: "image", mode: "text-to-image", cost: 0.041 });
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      throw new Error(`unexpected fetch ${String(input)}`);
+    }) as typeof fetch;
+
+    const res = await openOne(env, IMAGE);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { generation: { actualCostUsd: number | null } };
+    expect(body.generation.actualCostUsd).toBe(0.041);
+    expect(raw.prepare(`SELECT actual_cost_usd FROM generations WHERE id = ?`).get(IMAGE)).toEqual({
+      actual_cost_usd: 0.041,
+    });
+  });
+
+  it("keeps a video charge that was already stored", async () => {
+    const { env, raw } = await setup();
+    await insertFinished(raw, { id: VIDEO, jobId: JOB, media: "video", mode: "image-to-video", cost: 0.5 });
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      throw new Error(`unexpected fetch ${String(input)}`);
+    }) as typeof fetch;
+
+    const res = await openOne(env, VIDEO);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { generation: { actualCostUsd: number | null } };
+    expect(body.generation.actualCostUsd).toBe(0.5);
+  });
+});

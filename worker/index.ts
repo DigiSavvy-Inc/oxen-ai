@@ -1177,8 +1177,19 @@ async function syncGenerationRow(
     actualCostUsd == null &&
     (options.pollActive || options.persistMissing) &&
     (status === "succeeded" || status === "failed" || status === "cancelled");
+  // A VideoRouter video's cost_usd often lands after the file. The job poll stops once the
+  // file is saved, so a finished video with no charge is asked again. Images and audio
+  // already store the charge from the call that returned the file.
+  const mayFillVideoCost =
+    provider.id === "videorouter" &&
+    row.media_type === "video" &&
+    actualCostUsd == null &&
+    (options.pollActive || options.persistMissing);
   // The key is read only when this row may call its provider (a poll, archiving, or the bill).
-  const apiKey = needsPoll || options.persistMissing || fillOxenCost ? await keyFor(provider.id) : null;
+  const apiKey =
+    needsPoll || options.persistMissing || fillOxenCost || mayFillVideoCost
+      ? await keyFor(provider.id)
+      : null;
 
   let remoteFile: DownloadedResult | null = null;
   if (apiKey && needsPoll) {
@@ -1260,6 +1271,28 @@ async function syncGenerationRow(
       actualCostUsd = billed;
       costChanged = true;
       dirty = true;
+    }
+  }
+
+  // The poll above already ran when the job was still open. This is the later read, once
+  // the file is saved and that poll has stopped. A missing cost_usd stays unknown: the
+  // quote on the row is not a charge.
+  if (
+    apiKey &&
+    mayFillVideoCost &&
+    actualCostUsd == null &&
+    (status === "succeeded" || status === "failed") &&
+    !needsPoll
+  ) {
+    try {
+      const remote = await provider.poll(apiKey, row.oxen_generation_id, { kind: "video" });
+      if (remote.costUsd != null && remote.costUsd !== actualCostUsd) {
+        actualCostUsd = remote.costUsd;
+        costChanged = true;
+        dirty = true;
+      }
+    } catch (err) {
+      console.error("videorouter cost", err instanceof Error ? err.name : "unknown");
     }
   }
 

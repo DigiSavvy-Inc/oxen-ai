@@ -301,6 +301,9 @@ export function ProjectCast(props: Props) {
               {...drag.handlers}
             >
               <div className="cast-group-head">
+                <span className="cast-group-grip" aria-hidden title="Drag to reorder">
+                  ⋮⋮
+                </span>
                 {isGallery ? (
                   <button
                     type="button"

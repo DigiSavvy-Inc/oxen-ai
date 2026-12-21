@@ -8417,6 +8417,17 @@ select.attach-role {
   min-width: 0;
 }
 
+.cast-group-grip {
+  flex: none;
+  cursor: grab;
+  color: var(--text-dim);
+  font-size: 11px;
+  letter-spacing: -2px;
+  line-height: 1;
+  padding: 0 2px;
+  user-select: none;
+}
+
 .cast-group-dot {
   width: 18px;
   text-align: center;

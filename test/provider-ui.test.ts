@@ -5,7 +5,9 @@ import {
   chargeDiffersFromQuote,
   effectiveProvider,
   elsewhereLabel,
+  generationNeedsChargeLookup,
   generationProviderText,
+  videoChargeLookupShouldRetry,
   providerChoices,
   providerAspectRatios,
   providerModelControls,
@@ -88,6 +90,26 @@ describe("quote on Generate", () => {
     // An Oxen estimate has no recorded maximum and keeps its plain price.
     expect(recordCostLabel({ estimate: 0.99 })).toBe("$0.99");
     expect(recordCostLabel({ estimate: null })).toBeNull();
+  });
+
+  it("asks for a missing Oxen bill and a missing VideoRouter video charge, and leaves a known image charge", () => {
+    const settled = { status: "succeeded", actualCostUsd: null as number | null };
+    expect(generationNeedsChargeLookup({ ...settled, provider: "oxen", mediaType: "image" })).toBe(true);
+    expect(generationNeedsChargeLookup({ ...settled, provider: "videorouter", mediaType: "video" })).toBe(true);
+    expect(generationNeedsChargeLookup({ ...settled, provider: "videorouter", mediaType: "image" })).toBe(false);
+    expect(generationNeedsChargeLookup({ ...settled, provider: "videorouter", mediaType: "audio" })).toBe(false);
+    expect(
+      generationNeedsChargeLookup({ status: "succeeded", provider: "videorouter", mediaType: "video", actualCostUsd: 0.42 }),
+    ).toBe(false);
+    expect(
+      generationNeedsChargeLookup({ status: "running", provider: "videorouter", mediaType: "video", actualCostUsd: null }),
+    ).toBe(false);
+    const fresh = { provider: "videorouter", mediaType: "video", actualCostUsd: null, updatedAt: 1_000 };
+    expect(videoChargeLookupShouldRetry(fresh, 1_010)).toBe(true);
+    expect(videoChargeLookupShouldRetry(fresh, 1_000 + 120)).toBe(false);
+    expect(videoChargeLookupShouldRetry({ ...fresh, mediaType: "image" }, 1_010)).toBe(false);
+    expect(videoChargeLookupShouldRetry({ ...fresh, actualCostUsd: 0.42 }, 1_010)).toBe(false);
+    expect(videoChargeLookupShouldRetry({ ...fresh, provider: "oxen" }, 1_010)).toBe(false);
   });
 
   it("only flags a charge more than a cent, or more than 5%, away from the quote", () => {

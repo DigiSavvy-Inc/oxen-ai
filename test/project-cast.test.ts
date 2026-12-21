@@ -366,6 +366,9 @@ describe("project reference cards", () => {
     expect(castUi).toContain("CAST_ENTRY_DRAG_TYPE");
     expect(castUi).toContain("{...reorder.set}");
     expect(castUi).toContain("{...drag.handlers}");
+    expect(castUi).toContain('className="cast-group-grip"');
+    expect(castUi).toContain("⋮⋮");
+    expect(css).toMatch(/\.cast-group-grip\s*\{[^}]*letter-spacing:\s*-2px/);
     expect(castUi).toContain("onMoveEntry(index, index - 1)");
     expect(castUi).toContain("onMoveEntry(index, index + 1)");
     expect(app).toContain("void commitCast(castWithEntryMoved(castEntries, from, to));");

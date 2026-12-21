@@ -162,6 +162,50 @@ export function recordCostLabel(cost: { estimate: number | null; max?: number | 
     : formatChargeUsd(cost.estimate);
 }
 
+const SETTLED_STATUSES = new Set(["succeeded", "failed", "cancelled"]);
+
+/**
+ * How long after a video finishes to keep asking VideoRouter. `cost_usd` can land a few
+ * seconds after the file, and sometimes not for a couple of minutes.
+ */
+export const VIDEO_CHARGE_RETRY_SEC = 120;
+
+/**
+ * A finished row whose real charge is still missing. Opening it asks the provider.
+ * Oxen’s bill is on generation details. A VideoRouter video’s `cost_usd` is on the job,
+ * and it often arrives after Studio has already saved the file and stopped polling.
+ * An image or audio row already carries its charge from the call that made the file.
+ */
+export function generationNeedsChargeLookup(item: {
+  status: string;
+  actualCostUsd?: number | null;
+  provider?: string | null;
+  mediaType?: string | null;
+}): boolean {
+  if (!SETTLED_STATUSES.has(item.status) || item.actualCostUsd != null) return false;
+  const provider = item.provider ?? "oxen";
+  if (provider === "oxen") return true;
+  return provider === "videorouter" && item.mediaType === "video";
+}
+
+/**
+ * Ask again only while a just-finished VideoRouter video can still be waiting on `cost_usd`.
+ * An older video gets the one lookup from opening it; a missing charge stays unknown.
+ */
+export function videoChargeLookupShouldRetry(
+  item: {
+    provider?: string | null;
+    mediaType?: string | null;
+    actualCostUsd?: number | null;
+    updatedAt: number;
+  },
+  nowSec: number,
+): boolean {
+  if (item.actualCostUsd != null) return false;
+  if ((item.provider ?? "oxen") !== "videorouter" || item.mediaType !== "video") return false;
+  return nowSec - item.updatedAt < VIDEO_CHARGE_RETRY_SEC;
+}
+
 /** One generation's provider text for History and the peek, with the real charge once known. */
 export function generationProviderText(
   generation: { provider?: string | null; providerHost?: string | null; actualCostUsd?: number | null },

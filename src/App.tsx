@@ -184,6 +184,8 @@ import {
   providerModelPriceLabel,
   sortFittingFirst,
   showProviderNames,
+  generationNeedsChargeLookup,
+  videoChargeLookupShouldRetry,
   sortModelsByPrice,
   type ModelPrice,
   type ProviderId,
@@ -1751,18 +1753,16 @@ export default function App() {
     };
   }, [activeKey, refreshCredits]);
 
-  // Finished Oxen rows skip the active poll. Opening one asks Studio for the billed amount.
+  // Finished rows leave the active poll once the file is saved. Oxen’s bill, and a VideoRouter
+  // video’s cost_usd, can still be missing then. Opening one asks for the real charge.
   const billedAsked = useRef(new Set<string>());
+  const [chargeTick, setChargeTick] = useState(0);
   useEffect(() => {
     const seen = new Set<string>();
     const missing = [selected, peek].filter((item): item is Generation => {
       if (!item || seen.has(item.id) || billedAsked.current.has(item.id)) return false;
       seen.add(item.id);
-      return (
-        !isActiveGeneration(item) &&
-        item.actualCostUsd == null &&
-        (item.provider ?? "oxen") === "oxen"
-      );
+      return generationNeedsChargeLookup(item);
     });
     if (missing.length === 0) return;
     for (const item of missing) billedAsked.current.add(item.id);
@@ -1781,11 +1781,20 @@ export default function App() {
       const rows = incoming.filter((item): item is Generation => item !== null);
       if (rows.length === 0) return;
       setGenerations((prev) => mergeGenerations(prev, rows));
+      const nowSec = Math.floor(Date.now() / 1000);
+      const retry = rows.some((row) => videoChargeLookupShouldRetry(row, nowSec));
+      if (!retry) return;
+      for (const row of rows) {
+        if (videoChargeLookupShouldRetry(row, nowSec)) billedAsked.current.delete(row.id);
+      }
+      window.setTimeout(() => {
+        if (!cancelled) setChargeTick((n) => n + 1);
+      }, 5000);
     });
     return () => {
       cancelled = true;
     };
-  }, [selected, peek]);
+  }, [selected, peek, chargeTick]);
 
   function currentModel() {
     return models.find((item) => item.id === model) ?? null;
