@@ -116,9 +116,40 @@ describe("GET /api/media/*", () => {
     expect(res.headers.get("Content-Disposition")).toBe("inline");
     expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
     expect(res.headers.get("Content-Length")).toBe("4");
+    expect(res.headers.get("Accept-Ranges")).toBe("bytes");
     expect(res.headers.get("Access-Control-Allow-Origin")).toBe("*");
     expect(res.headers.get("Cache-Control")).toMatch(/public, max-age=\d+, immutable/);
     expect(Array.from(new Uint8Array(await res.arrayBuffer()))).toEqual([1, 2, 3, 4]);
+  });
+
+  it("serves a byte range so a video can seek on the first play", async () => {
+    const { bucket } = createMockR2();
+    const key = "u/user-1/clip.mp4";
+    await bucket.put(key, new Uint8Array([1, 2, 3, 4, 5, 6]).buffer, {
+      httpMetadata: { contentType: "video/mp4" },
+    });
+    const env = createEnv({ MEDIA: bucket });
+    const signed = await createSignedMediaUrl("https://studio.digisavvy.dev", key, TEST_SECRET);
+    const res = await app.request(signed, { headers: { Range: "bytes=2-4" } }, env);
+    expect(res.status).toBe(206);
+    expect(res.headers.get("Accept-Ranges")).toBe("bytes");
+    expect(res.headers.get("Content-Range")).toBe("bytes 2-4/6");
+    expect(res.headers.get("Content-Length")).toBe("3");
+    expect(res.headers.get("Content-Type")).toBe("video/mp4");
+    expect(Array.from(new Uint8Array(await res.arrayBuffer()))).toEqual([3, 4, 5]);
+  });
+
+  it("rejects a range that starts past the end of the file", async () => {
+    const { bucket } = createMockR2();
+    const key = "u/user-1/clip.mp4";
+    await bucket.put(key, new Uint8Array([1, 2, 3, 4]).buffer, {
+      httpMetadata: { contentType: "video/mp4" },
+    });
+    const env = createEnv({ MEDIA: bucket });
+    const signed = await createSignedMediaUrl("https://studio.digisavvy.dev", key, TEST_SECRET);
+    const res = await app.request(signed, { headers: { Range: "bytes=9-12" } }, env);
+    expect(res.status).toBe(416);
+    expect(res.headers.get("Content-Range")).toBe("bytes */4");
   });
 
   it("serves a slot-sized image when w is a gallery thumb width", async () => {

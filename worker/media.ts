@@ -326,3 +326,41 @@ export async function buildReferenceMediaUrl(options: {
     kind: "signed",
   };
 }
+
+/** R2 throws this when a Range starts past the end of the object. */
+export function isUnsatisfiableRangeError(error: unknown): boolean {
+  return error instanceof Error && error.message.endsWith("(10039)");
+}
+
+export type ServedByteRange = {
+  offset: number;
+  length: number;
+};
+
+/**
+ * The bytes a ranged R2 read actually returned. A range that covers the whole
+ * object is not partial, so the response stays 200.
+ */
+export function servedByteRange(
+  size: number,
+  range: { offset?: number; length?: number; suffix?: number } | undefined,
+): ServedByteRange | null {
+  if (!range || !(size > 0)) return null;
+  if (typeof range.suffix === "number" && range.suffix > 0) {
+    const length = Math.min(range.suffix, size);
+    if (length >= size) return null;
+    return { offset: size - length, length };
+  }
+  const offset = typeof range.offset === "number" && range.offset > 0 ? range.offset : 0;
+  const length =
+    typeof range.length === "number" && range.length >= 0 ? range.length : size - offset;
+  if (!(length > 0) || offset >= size) return null;
+  if (offset === 0 && length >= size) return null;
+  return { offset, length: Math.min(length, size - offset) };
+}
+
+/** Pass Range through to R2 unless If-Range says the validator may have changed. */
+export function mediaRangeRequestHeaders(headers: Headers): Headers | undefined {
+  if (!headers.has("Range") || headers.has("If-Range")) return undefined;
+  return headers;
+}

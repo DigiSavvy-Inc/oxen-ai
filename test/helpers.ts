@@ -20,6 +20,45 @@ type StoredObject = {
   contentType: string;
 };
 
+function mockByteRange(
+  size: number,
+  range: Headers | { offset?: number; length?: number; suffix?: number } | undefined,
+): { offset: number; length: number } | null {
+  if (!range) return null;
+  let offset = 0;
+  let length = size;
+  if (range instanceof Headers) {
+    const header = range.get("Range") ?? "";
+    const match = /^bytes=(\d*)-(\d*)$/.exec(header.trim());
+    if (!match) return null;
+    const startText = match[1] ?? "";
+    const endText = match[2] ?? "";
+    if (!startText && endText) {
+      const suffix = Number(endText);
+      if (!Number.isFinite(suffix) || suffix <= 0) return null;
+      length = Math.min(suffix, size);
+      offset = size - length;
+    } else {
+      offset = startText ? Number(startText) : 0;
+      const end = endText ? Number(endText) : size - 1;
+      if (!Number.isFinite(offset) || offset >= size) {
+        throw new Error("get: The requested range is not satisfiable (10039)");
+      }
+      length = Math.max(0, Math.min(size - 1, end) - offset + 1);
+    }
+  } else if (typeof range.suffix === "number") {
+    length = Math.min(range.suffix, size);
+    offset = size - length;
+  } else {
+    offset = range.offset ?? 0;
+    length = range.length ?? size - offset;
+    if (offset >= size) {
+      throw new Error("get: The requested range is not satisfiable (10039)");
+    }
+  }
+  return { offset, length };
+}
+
 export function createMockR2(): {
   store: Map<string, StoredObject>;
   bucket: R2Bucket;
@@ -50,14 +89,18 @@ export function createMockR2(): {
       });
       return {};
     },
-    async get(key: string) {
+    async get(key: string, options?: { range?: Headers | { offset?: number; length?: number; suffix?: number } }) {
       const obj = store.get(key);
       if (!obj) return null;
+      const size = obj.body.byteLength;
+      const slice = mockByteRange(size, options?.range);
+      const body = slice ? obj.body.slice(slice.offset, slice.offset + slice.length) : obj.body;
       return {
-        body: obj.body,
-        size: obj.body.byteLength,
+        body,
+        size,
+        range: slice ?? undefined,
         httpMetadata: { contentType: obj.contentType },
-        arrayBuffer: async () => obj.body,
+        arrayBuffer: async () => body,
         writeHttpMetadata(headers: Headers) {
           headers.set("Content-Type", obj.contentType);
         },

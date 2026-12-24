@@ -70,10 +70,13 @@ import {
   buildReferenceMediaUrl,
   displayStoredMediaUrl,
   guessMediaContentType,
+  isUnsatisfiableRangeError,
+  mediaRangeRequestHeaders,
   mediaServeDisposition,
   mediaSignatureState,
   mediaSigningSecret,
   putMediaObject,
+  servedByteRange,
   sniffSafeMediaType,
 } from "./media";
 import { SEEDANCE_IMAGE_RATIO } from "./image-frame";
@@ -2682,7 +2685,25 @@ app.get("/api/media/*", async (c) => {
     console.warn(`media link refused: ${signature}`);
     throw new HTTPException(403, { message: "Invalid or expired media signature" });
   }
-  const object = await c.env.MEDIA.get(key);
+  // Gallery thumbs are resized from the whole image, so a Range on `w=` is ignored.
+  const width = parseServedThumbWidth(c.req.query("w"));
+  const rangeHeaders = width ? undefined : mediaRangeRequestHeaders(c.req.raw.headers);
+  let object: R2ObjectBody | null;
+  try {
+    object = rangeHeaders
+      ? await c.env.MEDIA.get(key, { range: rangeHeaders })
+      : await c.env.MEDIA.get(key);
+  } catch (error) {
+    if (!isUnsatisfiableRangeError(error)) throw error;
+    const head = await c.env.MEDIA.head(key);
+    if (!head) {
+      throw new HTTPException(404, { message: "Not found" });
+    }
+    return new Response("Range Not Satisfiable", {
+      status: 416,
+      headers: { "Content-Range": `bytes */${head.size}` },
+    });
+  }
   if (!object) {
     throw new HTTPException(404, { message: "Not found" });
   }
@@ -2692,6 +2713,7 @@ app.get("/api/media/*", async (c) => {
   const served = mediaServeDisposition(storedType);
   headers.set("Content-Disposition", served.disposition);
   headers.set("X-Content-Type-Options", "nosniff");
+  headers.set("Accept-Ranges", "bytes");
   if (ownerView) {
     headers.set("Cross-Origin-Resource-Policy", "same-origin");
     headers.set("Cache-Control", `private, max-age=${OWNER_VIEW_CACHE_SECONDS}`);
@@ -2704,7 +2726,6 @@ app.get("/api/media/*", async (c) => {
       `public, max-age=${Math.max(0, remaining)}, immutable`,
     );
   }
-  const width = parseServedThumbWidth(c.req.query("w"));
   if (width && isRasterImage(served.contentType)) {
     const bytes = await object.arrayBuffer();
     const resized = await resizeServedImage(c.env.IMAGES, bytes, width);
@@ -2722,6 +2743,13 @@ app.get("/api/media/*", async (c) => {
     return response;
   }
   headers.set("Content-Type", served.contentType);
+  const slice = servedByteRange(object.size, object.range);
+  if (slice) {
+    const end = slice.offset + slice.length - 1;
+    headers.set("Content-Range", `bytes ${slice.offset}-${end}/${object.size}`);
+    headers.set("Content-Length", String(slice.length));
+    return new Response(object.body, { status: 206, headers });
+  }
   if (typeof object.size === "number" && Number.isFinite(object.size)) {
     headers.set("Content-Length", String(object.size));
   }

@@ -3,7 +3,10 @@ import {
   MEDIA_URL_TTL_SECONDS,
   buildReferenceMediaUrl,
   createSignedMediaUrl,
+  isUnsatisfiableRangeError,
+  mediaRangeRequestHeaders,
   resolvePublicBaseUrl,
+  servedByteRange,
   signedMediaExpiry,
   verifyMediaSignature,
 } from "../worker/media";
@@ -144,5 +147,26 @@ describe("buildReferenceMediaUrl local vs PUBLIC_BASE_URL", () => {
         SECRET,
       ),
     ).toBe(true);
+  });
+});
+
+describe("media byte ranges", () => {
+  it("treats a partial R2 read as a slice and a full read as the whole file", () => {
+    expect(servedByteRange(6, { offset: 2, length: 3 })).toEqual({ offset: 2, length: 3 });
+    expect(servedByteRange(6, { suffix: 2 })).toEqual({ offset: 4, length: 2 });
+    expect(servedByteRange(6, { offset: 0, length: 6 })).toBeNull();
+    expect(servedByteRange(6, undefined)).toBeNull();
+  });
+
+  it("forwards Range unless If-Range is also set", () => {
+    const ranged = new Headers({ Range: "bytes=0-1" });
+    expect(mediaRangeRequestHeaders(ranged)).toBe(ranged);
+    expect(mediaRangeRequestHeaders(new Headers({ Range: "bytes=0-1", "If-Range": "abc" }))).toBeUndefined();
+    expect(mediaRangeRequestHeaders(new Headers())).toBeUndefined();
+  });
+
+  it("recognizes R2's unsatisfiable range error", () => {
+    expect(isUnsatisfiableRangeError(new Error("get: The requested range is not satisfiable (10039)"))).toBe(true);
+    expect(isUnsatisfiableRangeError(new Error("missing"))).toBe(false);
   });
 });
